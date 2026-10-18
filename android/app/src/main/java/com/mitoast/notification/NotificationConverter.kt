@@ -179,6 +179,8 @@ object NotificationConverter {
         return when (category) {
             NotificationCategory.PICKUP -> extractPickupProgress(title, text, bigText)
             NotificationCategory.DELIVERY -> extractDeliveryProgress(title, text, bigText)
+            // 电商订单/快递物流不附带进度：即使 App 设了 android.progress 也不画进度条
+            NotificationCategory.ORDER -> null
             else -> {
                 if (extras.containsKey("android.progress")) {
                     val current = extras.getInt("android.progress")
@@ -271,15 +273,22 @@ object NotificationConverter {
     ): com.mitoast.model.NotificationProgress? {
         val combined = "$title $text $bigText"
 
+        // 关键词取各平台（美团/饿了么/京东外卖/淘宝闪购）高频文案；保持「最高档胜出」扫描。
+        // 注意不用"送达"/"签收"裸词——"预计送达时间"会误命中送达档。
         val stages = listOf(
             "已下单" to 1,
-            "已接单" to 2,
+            "已接单" to 2, "接单成功" to 2, "商家已接单" to 2,
             "商家确认" to 3, "商家制作" to 3, "准备中" to 3,
+            "制作中" to 3, "正在制作" to 3, "备餐中" to 3, "商家备餐" to 3,
             "骑手取餐" to 4, "骑手已取" to 4, "配送员已取" to 4,
             "骑士取餐" to 4, "骑士已取" to 4,
+            "已出餐" to 4, "出餐完成" to 4,
+            "骑手到店" to 4, "骑手已到店" to 4, "骑士到店" to 4, "骑士已到店" to 4,
+            "取货中" to 4, "已取货" to 4,
             "骑手配送" to 5, "配送中" to 5, "派送中" to 5, "骑手正在" to 5,
             "骑士配送" to 5, "骑士正在" to 5, "正在配送" to 5, "正在派送" to 5,
-            "已送达" to 6,
+            "赶往" to 5, "即将送达" to 5, "马上到" to 5, "骑手距" to 5,
+            "已送达" to 6, "已到达" to 6,
             "已签收" to 7
         )
 

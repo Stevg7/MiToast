@@ -95,6 +95,11 @@ object NotificationCategory {
         "com.burgerking", "com.burgerking.cn", "com.dicos"
     )
 
+    /** 快递/物流平台：命中物流文案归 order，不画配送进度条（包名不全可靠，主要靠文案兜底）。 */
+    private val EXPRESS_PACKAGES = setOf(
+        "com.cainiao.wuliu", "com.sf.activity", "com.kuaidi100"
+    )
+
     /** 电商平台：命中订单关键词归 order，否则按营销推送归 promo。 */
     private val COMMERCE_PACKAGES = setOf(
         "com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall",
@@ -133,6 +138,11 @@ object NotificationCategory {
     private val DELIVERY_KEYWORDS = listOf(
         "外卖", "配送", "骑手", "派送", "送达", "正在为您配送",
         "商家已接单", "预计送达", "正在赶来"
+    )
+
+    /** 外卖专属词：电商/快递 App 里只有命中这些词才按外卖处理（兼容淘宝闪购/京东外卖）。 */
+    private val FOOD_DELIVERY_KEYWORDS = listOf(
+        "外卖", "骑手", "骑士", "送餐", "出餐", "备餐"
     )
 
     private val VERIFICATION_KEYWORDS = listOf(
@@ -206,6 +216,16 @@ object NotificationCategory {
         // 3) 内容关键词：这些词指向性极强，优先于 App 自身的粗分类。
         if (VERIFICATION_KEYWORDS.any { combined.contains(it) }) return VERIFICATION
         if (PICKUP_KEYWORDS.any { combined.contains(it) }) return PICKUP
+        // 电商/快递平台分流：外卖专属词（淘宝闪购/京东外卖）→ delivery；
+        // 其余物流/订单/泛配送文案（"派送""送达"）→ order，不画配送进度条。
+        if (pkg in COMMERCE_PACKAGES || pkg in EXPRESS_PACKAGES) {
+            if (FOOD_DELIVERY_KEYWORDS.any { combined.contains(it) }) return DELIVERY
+            if (ORDER_KEYWORDS.any { combined.contains(it) } ||
+                DELIVERY_KEYWORDS.any { combined.contains(it) }
+            ) {
+                return ORDER
+            }
+        }
         if (DELIVERY_KEYWORDS.any { combined.contains(it) } || pkg in DELIVERY_PACKAGES) return DELIVERY
         if (ORDER_KEYWORDS.any { combined.contains(it) }) return ORDER
         if (PAYMENT_KEYWORDS.any { combined.contains(it) } || looksLikePaymentApp(pkg)) return PAYMENT

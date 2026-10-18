@@ -20,6 +20,7 @@ public partial class HistoryWindow : Window
     {
         InitializeComponent();
         WindowFade.Enable(this); // 显示淡入 / 关闭淡出（见 WindowFade）
+        WindowTopmost.WhileActive(this); // 使用期间抬到通知卡片之上（见 WindowTopmost）
         _reloadDebounce.Tick += (_, _) =>
         {
             _reloadDebounce.Stop();

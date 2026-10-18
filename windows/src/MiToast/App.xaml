@@ -8,9 +8,11 @@
              小米 HyperOS 使用 MiSans：本机装了 MiSans 就直接生效，没装回退微软雅黑，
              保证中文字形完整、中英混排（如地址、端口）不会一半西文一半兜底字体。
              家族名按可用性回退——中文系统上叫「微软雅黑」，英文系统上是 Microsoft YaHei / Microsoft YaHei UI。
+             Segoe UI Emoji 紧跟 MiSans：MiSans 不含 Emoji 字形，逐字符回退到彩色 Emoji 字体
+             （WPF 支持 COLR 彩色字形），中文仍回退雅黑。
              注意：字体名是继承属性，只需在窗口/控件根元素引用，子元素与各控件样式都会继承；
              媒体控件图标（Segoe UI Symbol）与取餐码（Consolas）是符号字形，单独保留。 -->
-        <FontFamily x:Key="UiFontFamily">MiSans, 微软雅黑, Microsoft YaHei, Microsoft YaHei UI</FontFamily>
+        <FontFamily x:Key="UiFontFamily">MiSans, Segoe UI Emoji, 微软雅黑, Microsoft YaHei, Microsoft YaHei UI</FontFamily>
 
         <!-- ══════════ 主题色板 ══════════
              小米 HyperOS 风格（令牌取自 miuix 组件库源码 theme/Colors.kt）：

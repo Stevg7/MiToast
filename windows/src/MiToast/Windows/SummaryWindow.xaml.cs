@@ -36,6 +36,7 @@ public partial class SummaryWindow : Window
     {
         InitializeComponent();
         WindowFade.Enable(this);
+        WindowTopmost.WhileActive(this); // 使用期间抬到通知卡片之上（见 WindowTopmost）
 
         _elapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _elapsedTimer.Tick += (_, _) => RenderStatus();

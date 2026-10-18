@@ -17,6 +17,7 @@ public partial class McpLanHelpWindow : Window
     public McpLanHelpWindow()
     {
         InitializeComponent();
+        WindowTopmost.WhileActive(this); // 使用期间抬到通知卡片之上（见 WindowTopmost）
         SourceInitialized += (_, _) => ApplyTheme(AppSettings.Instance.DarkMode);
         ApplyTheme(AppSettings.Instance.DarkMode);
 

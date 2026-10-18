@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:emoji="clr-namespace:Emoji.Wpf;assembly=Emoji.Wpf"
              mc:Ignorable="d" Background="Transparent"
              FontFamily="{StaticResource UiFontFamily}">
     <UserControl.Resources>
@@ -234,7 +235,10 @@
                 </Button>
             </Grid>
 
-            <TextBlock x:Name="TitleText"
+            <!-- 标题/提示/正文用 Emoji.Wpf 的 TextBlock：WPF 原生文本栈不支持 COLR 彩色
+                 字形，Emoji 在 Segoe UI Emoji 里只会渲染成单色轮廓；该控件自行解析
+                 COLR 并以彩色绘制 Emoji，普通文本仍走原字体链 -->
+            <emoji:TextBlock x:Name="TitleText"
                        FontSize="18"
                        FontWeight="SemiBold"
                        Foreground="#FF1D1D1F"
@@ -242,14 +246,17 @@
                        TextTrimming="CharacterEllipsis"
                        MaxHeight="60"/>
 
-            <TextBlock x:Name="HintTitleText" Visibility="Collapsed"
+            <!-- 汇总卡：逐条摘要（应用 · 标题），行由代码生成 -->
+            <StackPanel x:Name="DigestListPanel" Visibility="Collapsed" Margin="0,8,0,0"/>
+
+            <emoji:TextBlock x:Name="HintTitleText" Visibility="Collapsed"
                        FontSize="12"
                        FontWeight="Medium"
                        Foreground="#FF86868B"
                        Margin="0,5,0,0"
                        TextWrapping="Wrap"/>
 
-            <TextBlock x:Name="ContentText" Visibility="Collapsed"
+            <emoji:TextBlock x:Name="ContentText" Visibility="Collapsed"
                        FontSize="13"
                        Foreground="#FF6E6E73"
                        Margin="0,8,0,0"
@@ -257,7 +264,7 @@
                        MaxHeight="96"/>
 
             <StackPanel x:Name="HintTextPanel" Visibility="Collapsed" Margin="0,5,0,0">
-                <TextBlock x:Name="HintTextText"
+                <emoji:TextBlock x:Name="HintTextText"
                            FontSize="11"
                            Foreground="#FF86868B"
                            TextWrapping="Wrap"

@@ -222,6 +222,56 @@ class NotificationCategoryTest {
         )
     }
 
+    @Test
+    fun `淘宝闪购外卖文案仍归外卖`() {
+        assertEquals(
+            NotificationCategory.DELIVERY,
+            classify(pkg = "com.taobao.taobao", title = "淘宝闪购", text = "骑手已取餐，正在为您配送")
+        )
+    }
+
+    @Test
+    fun `京东外卖文案仍归外卖`() {
+        assertEquals(
+            NotificationCategory.DELIVERY,
+            classify(pkg = "com.jingdong.app.mall", title = "京东外卖", text = "您的外卖已出餐，骑手马上到")
+        )
+    }
+
+    // ---------- 快递物流（不画配送进度条） ----------
+
+    @Test
+    fun `淘宝包裹派送归订单而不是外卖`() {
+        assertEquals(
+            NotificationCategory.ORDER,
+            classify(pkg = "com.taobao.taobao", title = "物流提醒", text = "您的包裹正在派送中，请保持电话畅通")
+        )
+    }
+
+    @Test
+    fun `京东快递已送达归订单而不是外卖`() {
+        assertEquals(
+            NotificationCategory.ORDER,
+            classify(pkg = "com.jingdong.app.mall", title = "京东物流", text = "您的快递已送达，请及时取件")
+        )
+    }
+
+    @Test
+    fun `菜鸟派送通知归订单而不是外卖`() {
+        assertEquals(
+            NotificationCategory.ORDER,
+            classify(pkg = "com.cainiao.wuliu", title = "菜鸟", text = "包裹正在派送，配送员电话138****0000")
+        )
+    }
+
+    @Test
+    fun `顺丰签收通知归订单而不是外卖`() {
+        assertEquals(
+            NotificationCategory.ORDER,
+            classify(pkg = "com.sf.activity", title = "顺丰速运", text = "您的快件已签收，感谢使用")
+        )
+    }
+
     // ---------- 电商与推送 ----------
 
     @Test

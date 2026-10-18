@@ -190,6 +190,10 @@ public partial class MainWindow : Window
         }
 
         RecalculateOffsets();
+
+        // 「全屏时免打扰」开关变化立即生效：开启时若正处全屏则压底暂缓，
+        // 关闭时宿主回顶并补弹暂缓队列（重判走 leftFullscreen 既有路径）
+        EvaluateFullscreenAndApply();
     }
 
     private void Window_SourceInitialized(object? sender, EventArgs e)
@@ -230,6 +234,15 @@ public partial class MainWindow : Window
                 || (Settings.DndSyncPhone && NetworkManager.Instance.PhoneDndEnabled);
 
             if (suppress) return;
+
+            // 沉浸全屏期间暂缓（「全屏时免打扰」开启时）：退出全屏后按序补弹，
+            // 避免卡片压在全屏画面上；开关关闭时全屏下照常弹卡片
+            if (Settings.FullscreenDnd && IsImmersiveFullscreen)
+            {
+                DeferNotification(message.Key.Length > 0 ? message.Key : message.Id, message);
+                return;
+            }
+
             ShowOrUpdateNotification(message);
         });
     }
@@ -239,6 +252,14 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(key)) return;
         Dispatcher.Invoke(() =>
         {
+            // 暂缓队列里的同 key 通知随手机端清除一起移除；常驻媒体/外卖忽略清除，
+            // 与在屏卡片语义一致
+            if (FindDeferred(key) is { } deferredMessage)
+            {
+                if (!IsPinnedMedia(deferredMessage)) RemoveDeferred(key);
+                return;
+            }
+
             // 常驻模式下（音乐/媒体、外卖）卡片忽略手机端的清除，
             // 只有用户手动点卡片关闭按钮（DismissRequested → DismissByKey）才会移除。
             // 未开启常驻时卡片与其他通知一样，跟着手机端清除一起消失。
@@ -434,75 +455,140 @@ public partial class MainWindow : Window
 
     private bool _regionUpdateQueued;
 
-    // ---------- 全屏检测 ----------
+    // ---------- 沉浸全屏检测（Win 事件驱动 + 兜底轮询） ----------
 
-    /// <summary>全屏轮询间隔。前台窗口需连续命中两次（约 1.2s）才切换状态，防止瞬间最大化误判抖动。</summary>
+    /// <summary>兜底轮询间隔。状态切换由 Win 事件毫秒级触发；这一拍负责事件丢失兜底，
+    /// 并维持宿主被别的置顶窗口压住后自动恢复的既有语义。</summary>
     private static readonly TimeSpan FullscreenPollInterval = TimeSpan.FromMilliseconds(600);
-    private const int FullscreenStableTicks = 2;
 
     private System.Windows.Threading.DispatcherTimer? _fullscreenTimer;
-    private bool _foregroundFullscreen;
-    private bool _prevFullscreenVote;
-    private int _fullscreenVoteStreak;
+    private WinEventProc? _winEventProc;
+    private IntPtr _foregroundHook;
+    private IntPtr _objectHook;
+    private bool _fullscreenEvalQueued;
+    private bool _immersiveFullscreen;
 
-    /// <summary>是否处于“前台窗口覆盖整个显示器（含任务栏区域）”的全屏状态。</summary>
-    private bool IsForegroundFullscreen => _foregroundFullscreen;
+    /// <summary>前台是否处于需要宿主让位的沉浸全屏（且与宿主同显示器）。</summary>
+    private bool IsImmersiveFullscreen => _immersiveFullscreen;
 
     private void StartFullscreenWatcher()
     {
         if (_fullscreenTimer != null) return;
+
+        // 事件驱动：前台切换、前台窗口最小化/还原直接触发；前台窗口自身的样式/矩形
+        // 变化也触发——播放器就地进全屏、F11、去标题栏等路径不换前台窗口，轮询时代
+        // 判定滞后最长 1.2 秒，通知就压在这段滞后的全屏画面上。
+        _winEventProc = OnWinEvent;
+        _foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+            IntPtr.Zero, _winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+        _objectHook = SetWinEventHook(EVENT_OBJECT_STYLECHANGED, EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero, _winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+
         _fullscreenTimer = new System.Windows.Threading.DispatcherTimer(
             System.Windows.Threading.DispatcherPriority.Background)
         {
             Interval = FullscreenPollInterval
         };
-        _fullscreenTimer.Tick += (_, _) => FullscreenPollTick();
+        _fullscreenTimer.Tick += (_, _) => EvaluateFullscreenAndApply();
         _fullscreenTimer.Start();
     }
 
     /// <summary>
-    /// 每拍轮询前台窗口并把宿主钉在期望的 Z 序位置：真全屏（无边框铺满宿主所在
-    /// 显示器）时降到 Z 序底部并去掉 Topmost——卡片被全屏画面盖住即等效不显示；
-    /// 其余时刻保持置顶并在置顶层里最上，被别的置顶窗口（任务栏、别家置顶工具）
-    /// 压住后最迟一个轮询间隔自动回到最上层。
+    /// Win 事件回调（OUTOFCONTEXT：投递到安装钩子的 UI 线程）。回调里只做筛选，
+    /// 判定合并到 dispatcher 执行：拖动/缩放/最大化动画会成串发形状事件，合并后
+    /// 只重判一次。
     /// </summary>
-    private void FullscreenPollTick()
+    private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild,
+        uint dwEventThread, uint dwmsEventTime)
     {
-        bool vote = IsForegroundWindowFullscreen();
-        if (vote == _prevFullscreenVote)
+        if (idObject != OBJID_WINDOW || idChild != 0) return;
+        switch (eventType)
         {
-            if (++_fullscreenVoteStreak >= FullscreenStableTicks &&
-                vote != _foregroundFullscreen)
-            {
-                _foregroundFullscreen = vote;
-                _fullscreenVoteStreak = 0;
-            }
+            case EVENT_SYSTEM_FOREGROUND:
+            case EVENT_SYSTEM_MINIMIZESTART:
+            case EVENT_SYSTEM_MINIMIZEEND:
+                break;
+            case EVENT_OBJECT_STYLECHANGED:
+            case EVENT_OBJECT_LOCATIONCHANGE:
+                // 高频事件：只有前台窗口自身的样式/矩形变化才可能改变全屏判定
+                if (hwnd != GetForegroundWindow()) return;
+                break;
+            default:
+                return;
+        }
+        ScheduleFullscreenEvaluation();
+    }
+
+    private void ScheduleFullscreenEvaluation()
+    {
+        if (_fullscreenEvalQueued) return;
+        _fullscreenEvalQueued = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _fullscreenEvalQueued = false;
+            EvaluateFullscreenAndApply();
+        }), System.Windows.Threading.DispatcherPriority.Normal);
+    }
+
+    /// <summary>
+    /// 重新判定沉浸全屏并同步 Z 序：全屏时把宿主钉到 Z 序底部并去掉 Topmost——
+    /// 卡片被全屏画面盖住即等效不显示；其余时刻保持置顶并在置顶层里最上，被别的
+    /// 置顶窗口（任务栏、别家置顶工具）压住后最迟一个兜底轮询间隔回到最上层。
+    /// 状态由「全屏 → 非全屏」翻转时，把全屏期间暂缓的通知补弹出来。
+    /// </summary>
+    private void EvaluateFullscreenAndApply()
+    {
+        IntPtr fg = GetForegroundWindow();
+        var host = new WindowInteropHelper(this).Handle;
+
+        // 自家窗口（托盘菜单、设置/历史等）获得前台、或前台瞬时为空（锁屏/切桌面）
+        // 时保持现状态：全屏游戏里打开托盘菜单，宿主不应弹回全屏画面上，
+        // 暂缓通知也不应被放行
+        bool? next;
+        if (fg == IntPtr.Zero || fg == host || IsOwnProcessWindow(fg))
+        {
+            next = null;
+        }
+        else if (IsDesktopShellWindow(fg))
+        {
+            // 点回桌面 / 显示桌面（Win+D）：按非全屏处理，卡片回顶、暂缓通知补弹
+            next = false;
         }
         else
         {
-            _prevFullscreenVote = vote;
-            _fullscreenVoteStreak = 1;
+            // 「全屏时免打扰」关闭时永不判定为全屏：宿主保持置顶、通知不暂缓
+            next = Settings.FullscreenDnd && IsImmersiveFullscreenOnHostMonitor(fg, host);
         }
 
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero) return;
-        try
+        bool leftFullscreen = false;
+        if (next is { } value && value != _immersiveFullscreen)
         {
-            if (_foregroundFullscreen)
+            leftFullscreen = _immersiveFullscreen && !value;
+            _immersiveFullscreen = value;
+        }
+
+        if (host != IntPtr.Zero)
+        {
+            try
             {
-                // 去 Topmost 并压到 Z 序最底：无论独占/无边框全屏都能被盖住（每拍钉一次，幂等）
-                Topmost = false;
-                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if (_immersiveFullscreen)
+                {
+                    // 去 Topmost 并压到 Z 序最底：无论独占/无边框全屏都能被盖住（幂等）
+                    Topmost = false;
+                    SetWindowPos(host, HWND_BOTTOM, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                else
+                {
+                    EnsureTopmost(host);
+                }
             }
-            else
+            catch
             {
-                EnsureTopmost(hwnd);
             }
         }
-        catch
-        {
-        }
+
+        if (leftFullscreen) FlushDeferredNotifications();
     }
 
     /// <summary>
@@ -560,40 +646,119 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 判定前台窗口是否为真全屏：窗口可见、未最小化、无标题栏（无边框铺满的
-    /// 视频/游戏），且矩形覆盖宿主所在显示器的整块区域（rcMonitor，含任务栏带）。
-    /// 最大化窗口（含盖住自动隐藏任务栏的场景）不算全屏。容差吸收 DWM 外扩
-    /// 边框与取整误差。
+    /// 桌面 shell 窗口（Progman/WorkerW）不算全屏。点击桌面、显示桌面（Win+D）
+    /// 时它就是前台窗口，矩形同样铺满显示器——按全屏处理会让通知在桌面上被
+    /// 无限暂缓（用户离开后就再也等不到补弹时机）。
     /// </summary>
-    private bool IsForegroundWindowFullscreen()
+    private static bool IsDesktopShellWindow(IntPtr hwnd)
     {
-        IntPtr fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero) return false;
+        var sb = new System.Text.StringBuilder(32);
+        if (GetClassName(hwnd, sb, sb.Capacity) == 0) return false;
+        return sb.ToString() is "Progman" or "WorkerW";
+    }
 
-        var host = new WindowInteropHelper(this).Handle;
-        if (fg == host) return false;
+    /// <summary>
+    /// 判定前台窗口是否为「沉浸全屏」——需要宿主让位、通知暂缓的窗口：
+    /// 可见、未最小化、未最大化，铺满其所在显示器（rcMonitor 整块，含任务栏带），
+    /// 且该显示器就是宿主所在显示器（别的显示器上的全屏不遮挡卡片，不改变宿主行为）。
+    /// 与旧版相比放宽两层：① 铺满整屏不再要求无标题栏——个别播放器的全屏实现
+    /// 保留 WS_CAPTION，非最大化窗口能把任务栏带一起盖住，只能是全屏意图；
+    /// ② 无标题栏的窗口覆盖工作区 rcWork（任务栏仍可见的无边框全屏）也算。
+    /// 仍排除最大化窗口（含盖住自动隐藏任务栏的场景）：那是普通用法，卡片照常置顶。
+    /// 容差吸收 DWM 外扩边框与取整误差。
+    /// </summary>
+    private bool IsImmersiveFullscreenOnHostMonitor(IntPtr fg, IntPtr host)
+    {
         if (!IsWindowVisible(fg)) return false;
         if (IsIconic(fg)) return false;
-
-        // 最大化窗口不算全屏：自动隐藏任务栏时最大化窗口的矩形同样铺满显示器，
-        // 但那是普通用法，卡片要照常置顶——只有真全屏（视频/游戏）才让位
         if (IsZoomed(fg)) return false;
-        // 有标题栏（WS_CAPTION）样式位的窗口不算全屏：视频网站全屏、F11、
-        // 播放器/游戏的无边框铺满都没有标题栏；普通窗口哪怕手动拉满整个
-        // 屏幕也保留标题栏样式位
-        if (((uint)GetWindowLong(fg, GWL_STYLE) & WS_CAPTION) != 0) return false;
 
+        IntPtr fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         IntPtr hostMon = MonitorFromWindow(host, MONITOR_DEFAULTTONEAREST);
-        if (hostMon == IntPtr.Zero) return false;
+        if (fgMon == IntPtr.Zero || hostMon == IntPtr.Zero || fgMon != hostMon) return false;
 
         var mi = new MONITORINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MONITORINFO>() };
-        if (!GetMonitorInfo(hostMon, ref mi)) return false;
+        if (!GetMonitorInfo(fgMon, ref mi)) return false;
         if (!GetWindowRect(fg, out RECT r)) return false;
 
         const int tol = 8;
         RECT m = mi.rcMonitor;
-        return r.Left <= m.Left + tol && r.Top <= m.Top + tol &&
-               r.Right >= m.Right - tol && r.Bottom >= m.Bottom - tol;
+        if (r.Left <= m.Left + tol && r.Top <= m.Top + tol &&
+            r.Right >= m.Right - tol && r.Bottom >= m.Bottom - tol)
+        {
+            return true;
+        }
+
+        // 只铺满工作区（任务栏可见）时，有标题栏的窗口按普通最大化/拉伸用法处理
+        if (((uint)GetWindowLong(fg, GWL_STYLE) & WS_CAPTION) != 0) return false;
+        RECT w = mi.rcWork;
+        return r.Left <= w.Left + tol && r.Top <= w.Top + tol &&
+               r.Right >= w.Right - tol && r.Bottom >= w.Bottom - tol;
+    }
+
+    // ---------- 全屏期间的通知暂缓 ----------
+
+    /// <summary>暂缓上限：超出的丢弃最旧一条。历史记录里都在，卡片的 9 秒自动消失
+    /// 本来也让久远通知留不住；同一 key 的高频更新只保留最新一条，实际很难触顶。</summary>
+    private const int DeferredCap = 12;
+
+    private readonly List<(string Key, NotificationMessage Message)> _deferred = new();
+    private readonly HashSet<string> _deferredKeys = new();
+
+    /// <summary>全屏期间收到的通知暂缓不弹。全屏时卡片反正被画面盖住看不见，直接
+    /// 弹出只是让 9 秒倒计时白白烧掉；暂缓后退出全屏按到达顺序补弹。</summary>
+    private void DeferNotification(string key, NotificationMessage message)
+    {
+        if (_deferredKeys.Add(key))
+        {
+            _deferred.Add((key, message));
+            while (_deferred.Count > DeferredCap)
+            {
+                _deferredKeys.Remove(_deferred[0].Key);
+                _deferred.RemoveAt(0);
+            }
+        }
+        else
+        {
+            // 同一条通知的高频更新：原位替换为最新状态，不改变队列顺序
+            int idx = _deferred.FindIndex(t => t.Key == key);
+            if (idx >= 0) _deferred[idx] = (key, message);
+        }
+    }
+
+    private void RemoveDeferred(string key)
+    {
+        if (!_deferredKeys.Remove(key)) return;
+        _deferred.RemoveAll(t => t.Key == key);
+    }
+
+    /// <summary>查找暂缓队列中的同 key 通知（未暂缓返回 null）。</summary>
+    private NotificationMessage? FindDeferred(string key)
+    {
+        foreach (var (k, message) in _deferred)
+        {
+            if (k == key) return message;
+        }
+        return null;
+    }
+
+    /// <summary>退出全屏后按到达顺序补弹暂缓的通知；暂缓期间开了勿扰则不再弹（历史里都在）。</summary>
+    private void FlushDeferredNotifications()
+    {
+        if (_deferred.Count == 0) return;
+
+        var pending = _deferred.ToArray();
+        _deferred.Clear();
+        _deferredKeys.Clear();
+
+        bool suppress = Settings.DndEnabled
+            || (Settings.DndSyncPhone && NetworkManager.Instance.PhoneDndEnabled);
+        if (suppress) return;
+
+        foreach (var (_, message) in pending)
+        {
+            ShowOrUpdateNotification(message);
+        }
     }
 
     /// <summary>在布局稳定后（Background 优先级，晚于布局/渲染）重建窗口命中区域；多次调用自动合并。</summary>
@@ -1063,6 +1228,17 @@ public partial class MainWindow : Window
     {
         try
         {
+            if (_foregroundHook != IntPtr.Zero) UnhookWinEvent(_foregroundHook);
+            if (_objectHook != IntPtr.Zero) UnhookWinEvent(_objectHook);
+            _foregroundHook = _objectHook = IntPtr.Zero;
+            _winEventProc = null;
+        }
+        catch
+        {
+        }
+
+        try
+        {
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;
@@ -1085,6 +1261,19 @@ public partial class MainWindow : Window
     private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
 
     // ---------- 全屏检测 Win32 ----------
+
+    /// <summary>Win 事件回调。OUTOFCONTEXT 下投递到安装钩子的线程（UI 线程）消息队列；
+    /// 委托实例必须存活到场钩子卸载，否则回调可能被 GC 回收。</summary>
+    private delegate void WinEventProc(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+        int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
+        WinEventProc lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -1113,6 +1302,9 @@ public partial class MainWindow : Window
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
@@ -1159,4 +1351,15 @@ public partial class MainWindow : Window
     private const uint WS_CAPTION = 0x00C00000;
     private const uint GW_HWNDPREV = 3;
     private const uint GW_HWNDNEXT = 2;
+
+    // ---------- 全屏检测事件常量 ----------
+
+    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+    private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    private const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
+    private const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
+    private const uint EVENT_OBJECT_STYLECHANGED = 0x800A;
+    private const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    private const int OBJID_WINDOW = 0;
 }

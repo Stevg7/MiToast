@@ -22,6 +22,7 @@ object NetworkManager {
     private const val WAKELOCK_HOLD_AFTER_SEND_MS = 2_000L
 
     private lateinit var discoveryService: DiscoveryService
+    private lateinit var bluetoothServer: BluetoothServer
     private var initialized = false
     private val mgrScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -57,6 +58,7 @@ object NetworkManager {
         appContext = context.applicationContext
         authToken = com.mitoast.security.PairToken.get(appContext)
         discoveryService = DiscoveryService(WS_PORT)
+        bluetoothServer = BluetoothServer(authToken)
         // 妙播设备上下线时主动推送给已连接的 PC
         com.mitoast.media.CastRouteManager.routesChangedListener = {
             broadcastCastDevices()
@@ -73,6 +75,12 @@ object NetworkManager {
             } catch (e: Exception) {
                 Log.e(TAG, "broadcastCastDevices failed", e)
             }
+        }
+        // 蓝牙通道同步推送（妙播设备列表很小，RFCOMM 带宽足够）
+        try {
+            bluetoothServer.broadcastCastDevices()
+        } catch (e: Exception) {
+            Log.e(TAG, "broadcastCastDevices (BT) failed", e)
         }
     }
 
@@ -112,6 +120,8 @@ object NetworkManager {
         isRunning = true
         startWsServer()
         discoveryService.start()
+        // 蓝牙回退通道：权限/适配器不满足时 BluetoothServer 内部静默禁用，不影响 Wi-Fi 主通道
+        try { bluetoothServer.start() } catch (e: Exception) { Log.e(TAG, "BT start failed", e) }
         updateStatus()
     }
 
@@ -121,7 +131,14 @@ object NetworkManager {
         try { wsServer?.stop() } catch (e: Exception) { Log.e(TAG, "Stop WS error", e) }
         wsServer = null
         discoveryService.stop()
+        try { bluetoothServer.stop() } catch (e: Exception) { Log.e(TAG, "Stop BT error", e) }
         updateStatus()
+    }
+
+    /** 用户刚授予蓝牙权限后重建蓝牙通道（服务运行中才有意义）。 */
+    fun restartBluetooth() {
+        if (!isRunning) return
+        try { bluetoothServer.start() } catch (e: Exception) { Log.e(TAG, "restartBluetooth failed", e) }
     }
 
     /**
@@ -139,7 +156,8 @@ object NetworkManager {
         mgrScope.launch {
             try {
                 wsServer?.broadcastNotification(message)
-                connectedClients = wsServer?.getConnectedCount() ?: 0
+                bluetoothServer.broadcastNotification(message)
+                recountClients()
                 delay(WAKELOCK_HOLD_AFTER_SEND_MS)
             } catch (e: Exception) {
                 Log.e(TAG, "broadcastNotification failed", e)
@@ -155,6 +173,7 @@ object NetworkManager {
         mgrScope.launch {
             try {
                 wsServer?.broadcastClear(message)
+                bluetoothServer.broadcastClear(message)
                 delay(WAKELOCK_HOLD_AFTER_SEND_MS)
             } catch (e: Exception) {
                 Log.e(TAG, "broadcastClear failed", e)
@@ -233,15 +252,25 @@ object NetworkManager {
     fun broadcastDndStatus(enabled: Boolean) {
         if (!isRunning) return
         wsServer?.broadcastDndStatus(enabled)
+        bluetoothServer.broadcastDndStatus(enabled)
     }
 
-    /** WS 服务端在客户端完成认证/断开时回调，让"已连接电脑 N 台"实时变化（不必等下一条通知广播才刷新）。 */
-    fun onClientCountChanged(count: Int) {
-        connectedClients = count
+    /**
+     * 重算"已连接电脑 N 台"：WS 与蓝牙两条通道已认证客户端数之和。
+     * MessageRouter 在任一通道认证/断开时回调到这里，状态页不必等下一条通知广播才刷新。
+     */
+    fun onClientCountChanged() {
+        recountClients()
+    }
+
+    private fun recountClients() {
+        val ws = if (isRunning) wsServer?.getConnectedCount() ?: 0 else 0
+        val bt = if (isRunning) bluetoothServer.authedCount else 0
+        connectedClients = ws + bt
     }
 
     fun updateStatus() {
-        connectedClients = if (isRunning) wsServer?.getConnectedCount() ?: 0 else 0
+        recountClients()
         try {
             val interfaces = java.net.NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {

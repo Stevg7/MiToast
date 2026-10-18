@@ -50,6 +50,9 @@ public class AppSettings
     /// <summary>同步手机端勿扰：手机勿扰开启时，PC 端自动同步静默（不弹卡片）</summary>
     public bool DndSyncPhone { get; set; } = false;
 
+    /// <summary>全屏时免打扰：浏览器/视频/游戏全屏时通知暂缓弹出，退出全屏后按序补弹</summary>
+    public bool FullscreenDnd { get; set; } = true;
+
     /// <summary>
     /// 手动指定的手机地址（校园网等屏蔽设备发现广播的网络里使用；手机端首页会显示手机地址）。
     /// 留空表示只靠自动发现。可与端口一起带在字符串里（如 192.168.1.5:8080）。
@@ -74,6 +77,13 @@ public class AppSettings
 
     /// <summary>上次成功连接的端口</summary>
     public int LastPhonePort { get; set; } = Network.LanEndpoint.DefaultPort;
+
+    /// <summary>
+    /// 连接通道：lan = 局域网 WebSocket（默认）；bluetooth = 蓝牙 RFCOMM（校园网 AP 隔离等
+    /// 局域网不可达场景的备用通道，需手机与电脑先完成系统蓝牙配对）。
+    /// 切换后由设置窗口触发 Reconnect(force:true) 立即生效。
+    /// </summary>
+    public string ConnectionChannel { get; set; } = "lan";
 
     /// <summary>
     /// 广播发现无响应时，是否扫描本机所在网段找手机。
@@ -137,6 +147,11 @@ public class AppSettings
         if (McpLanPort is < 1024 or > 65535) McpLanPort = 18081;
         if (Position is not ("TopRight" or "BottomRight" or "TopLeft" or "BottomLeft"))
             Position = "TopRight";
+
+        // 连接通道只认 lan / bluetooth（大小写不敏感），其余值回退局域网
+        ConnectionChannel = string.Equals(ConnectionChannel, "bluetooth", StringComparison.OrdinalIgnoreCase)
+            ? "bluetooth"
+            : "lan";
 
         (ManualPhoneHost, ManualPhonePort) = NormalizeEndpoint(ManualPhoneHost, ManualPhonePort);
         (LastPhoneHost, LastPhonePort) = NormalizeEndpoint(LastPhoneHost, LastPhonePort);

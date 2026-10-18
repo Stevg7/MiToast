@@ -73,6 +73,31 @@
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            Margin="0,4,0,22"/>
 
+                <!-- 启动：登录系统后自动运行（写当前用户的启动项，不需要管理员权限） -->
+                <Border Style="{StaticResource SectionCard}">
+                    <StackPanel>
+                        <TextBlock Text="启动" Style="{StaticResource SectionTitle}"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="开机自启" Style="{StaticResource ItemLabel}"/>
+                                <TextBlock Text="登录 Windows 后自动启动并常驻托盘（写入当前用户的启动项，可在任务管理器「启动应用」里管理）"
+                                           Style="{StaticResource ItemHint}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,10,0"/>
+                            </StackPanel>
+                            <CheckBox x:Name="AutoStartCheck"
+                                      Grid.Column="1"
+                                      Style="{StaticResource ToggleSwitch}"
+                                      Checked="AutoStartCheck_Toggled"
+                                      Unchecked="AutoStartCheck_Toggled"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
                 <!-- 显示位置 -->
                 <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
@@ -94,6 +119,31 @@
                 <Border Style="{StaticResource SectionCard}">
                     <StackPanel>
                         <TextBlock Text="连接" Style="{StaticResource SectionTitle}"/>
+
+                        <!-- 连接通道：校园网 AP 隔离等局域网找不到手机时，切蓝牙走已配对的直连链路 -->
+                        <Grid Margin="0,0,0,18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                <TextBlock Text="连接通道" Style="{StaticResource ItemLabel}"/>
+                                <TextBlock Text="局域网搜不到手机（如校园网 AP 隔离）时切换为蓝牙直连；需先在系统蓝牙设置里与手机完成配对"
+                                           Style="{StaticResource ItemHint}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <ComboBox x:Name="ChannelCombo"
+                                      Grid.Column="1"
+                                      Width="96"
+                                      VerticalAlignment="Top"
+                                      Style="{StaticResource ModernComboBox}"
+                                      ItemContainerStyle="{StaticResource ModernComboBoxItem}"
+                                      SelectionChanged="ChannelCombo_SelectionChanged">
+                                <ComboBoxItem Content="局域网" Tag="lan"/>
+                                <ComboBoxItem Content="蓝牙" Tag="bluetooth"/>
+                            </ComboBox>
+                        </Grid>
 
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -331,7 +381,7 @@
                                   Checked="DndCheck_Toggled"
                                   Unchecked="DndCheck_Toggled"/>
                     </Grid>
-                    <Grid>
+                    <Grid Margin="0,0,0,14">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -345,6 +395,21 @@
                                   Style="{StaticResource ToggleSwitch}"
                                   Checked="DndSyncCheck_Toggled"
                                   Unchecked="DndSyncCheck_Toggled"/>
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="全屏时免打扰" Style="{StaticResource ItemLabel}"/>
+                            <TextBlock Text="浏览器、视频或游戏全屏时通知暂缓弹出，退出全屏后按序补弹" Style="{StaticResource ItemHint}"/>
+                        </StackPanel>
+                        <CheckBox x:Name="FullscreenDndCheck"
+                                  Grid.Column="1"
+                                  Style="{StaticResource ToggleSwitch}"
+                                  Checked="FullscreenDndCheck_Toggled"
+                                  Unchecked="FullscreenDndCheck_Toggled"/>
                     </Grid>
                 </StackPanel>
             </Border>

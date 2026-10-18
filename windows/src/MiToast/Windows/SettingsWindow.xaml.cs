@@ -28,6 +28,7 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         WindowFade.Enable(this); // 显示淡入 / 关闭淡出（见 WindowFade）
+        WindowTopmost.WhileActive(this); // 使用期间抬到通知卡片之上（见 WindowTopmost）
 
         _connectionDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _connectionDebounce.Tick += (_, _) =>
@@ -49,17 +50,21 @@ public partial class SettingsWindow : Window
         MarginSlider.Value = settings.ScreenMargin;
         GapSlider.Value = settings.NotificationGap;
         DensitySlider.Value = settings.CardDensity * 100;
+        // 自启状态以注册表启动项为准，不从 settings.json 读（用户在任务管理器里改过也能对上）
+        AutoStartCheck.IsChecked = AutoStartService.IsEnabled();
         DarkModeCheck.IsChecked = settings.DarkMode;
         MusicPersistentCheck.IsChecked = settings.MusicPersistent;
         DeliveryPersistentCheck.IsChecked = settings.DeliveryPersistent;
         DndCheck.IsChecked = settings.DndEnabled;
         DndSyncCheck.IsChecked = settings.DndSyncPhone;
+        FullscreenDndCheck.IsChecked = settings.FullscreenDnd;
         HistoryCheck.IsChecked = settings.HistoryEnabled;
         McpLanCheck.IsChecked = settings.McpLanEnabled;
         PhoneHostBox.Text = settings.ManualPhoneHost;
         PhonePortBox.Text = settings.ManualPhonePort.ToString();
         PairCodeBox.Text = settings.PairCode;
         SweepCheck.IsChecked = settings.SubnetSweepEnabled;
+        SelectChannel(settings.ConnectionChannel);
         UpdateLabels();
         UpdateConnectionStatus();
         RefreshLocalSummaryStatus();
@@ -120,10 +125,12 @@ public partial class SettingsWindow : Window
             SelectPosition(AppSettings.Instance.Position);
             DndCheck.IsChecked = AppSettings.Instance.DndEnabled;
             DndSyncCheck.IsChecked = AppSettings.Instance.DndSyncPhone;
+            FullscreenDndCheck.IsChecked = AppSettings.Instance.FullscreenDnd;
             HistoryCheck.IsChecked = AppSettings.Instance.HistoryEnabled;
             McpLanCheck.IsChecked = AppSettings.Instance.McpLanEnabled;
             DeliveryPersistentCheck.IsChecked = AppSettings.Instance.DeliveryPersistent;
             SweepCheck.IsChecked = AppSettings.Instance.SubnetSweepEnabled;
+            SelectChannel(AppSettings.Instance.ConnectionChannel);
             ApplyTheme(AppSettings.Instance.DarkMode);
             _loading = false;
             RefreshMcpLanStatus();
@@ -190,6 +197,36 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>按设置回显连接通道（lan / bluetooth，未知值回退局域网）。</summary>
+    private void SelectChannel(string channel)
+    {
+        foreach (ComboBoxItem item in ChannelCombo.Items)
+        {
+            if (string.Equals(item.Tag as string, channel, StringComparison.OrdinalIgnoreCase))
+            {
+                ChannelCombo.SelectedItem = item;
+                return;
+            }
+        }
+        ChannelCombo.SelectedIndex = 0;
+    }
+
+    /// <summary>
+    /// 连接通道切换（局域网/蓝牙）：立即生效。通道语义完全不同（发现/连接/认证路径都变了），
+    /// 切换即强制重建连接；状态行会随之显示"正在通过蓝牙搜索手机..."或回到局域网搜索流程。
+    /// </summary>
+    private void ChannelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        string channel = (ChannelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "lan";
+        if (string.Equals(AppSettings.Instance.ConnectionChannel, channel, StringComparison.OrdinalIgnoreCase)) return;
+
+        AppSettings.Instance.ConnectionChannel = channel;
+        AppSettings.Instance.Save();
+        NetworkManager.Instance.Reconnect(force: true);
+        UpdateConnectionStatus();
+    }
+
     /// <summary>勿扰开关：与托盘菜单实时同步（托盘点击 → Save → Changed → 这里回显；此处切换 → Save → 托盘菜单打开时刷新）。</summary>
     private void DndCheck_Toggled(object sender, RoutedEventArgs e)
     {
@@ -203,6 +240,15 @@ public partial class SettingsWindow : Window
     {
         if (_loading) return;
         AppSettings.Instance.DndSyncPhone = DndSyncCheck.IsChecked == true;
+        AppSettings.Instance.Save();
+    }
+
+    /// <summary>全屏时免打扰开关：全屏期间通知暂缓、退出全屏补弹；关闭后全屏下照常弹卡片。
+    /// 立即生效并持久化（Save 触发 Changed → MainWindow 重判全屏并补弹暂缓队列）。</summary>
+    private void FullscreenDndCheck_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        AppSettings.Instance.FullscreenDnd = FullscreenDndCheck.IsChecked == true;
         AppSettings.Instance.Save();
     }
 
@@ -339,6 +385,25 @@ public partial class SettingsWindow : Window
         if (_loading) return;
         AppSettings.Instance.HistoryEnabled = HistoryCheck.IsChecked == true;
         AppSettings.Instance.Save();
+    }
+
+    /// <summary>
+    /// 开机自启开关：写/删当前用户的 Run 启动项（只认注册表，不落 settings.json）。
+    /// 写失败（安全软件或组策略拦截）时把开关回弹到实际状态，避免界面与真实情况不符。
+    /// </summary>
+    private void AutoStartCheck_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+
+        bool wantEnabled = AutoStartCheck.IsChecked == true;
+        if (wantEnabled ? AutoStartService.Enable() : AutoStartService.Disable()) return;
+
+        _loading = true;
+        AutoStartCheck.IsChecked = !wantEnabled; // 回弹；_loading 抑制事件再次进入本方法
+        _loading = false;
+        System.Windows.MessageBox.Show(this,
+            wantEnabled ? "无法写入开机自启项，可能被安全软件或组策略拦截。" : "无法删除开机自启项。",
+            "MiToast", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     // ── 局域网 MCP 接口 ──

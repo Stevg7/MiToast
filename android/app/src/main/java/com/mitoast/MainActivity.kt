@@ -107,6 +107,7 @@ private data class UiState(
     val listenerConnected: Boolean = false,
     val ignoringBattery: Boolean = false,
     val canPostNotifications: Boolean = true,
+    val bluetoothGranted: Boolean = false,
     val netRunning: Boolean = false,
     val ip: String = "",
     val clients: Int = 0,
@@ -152,6 +153,14 @@ private fun MainScreen() {
     val postNotificationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ -> state = readUiState(context) }
+
+    // 蓝牙连接权限（Android 12+）：局域网被 AP 隔离时电脑走蓝牙连手机；授权后立即重建蓝牙通道
+    val bluetoothLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) NetworkManager.restartBluetooth()
+        state = readUiState(context)
+    }
 
     // Shizuku 授权回调在 binder 线程，需切回主线程刷新 Compose 状态
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -360,6 +369,16 @@ private fun MainScreen() {
                     postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Divider(color = c.divider)
+                PermissionRow(
+                    title = "蓝牙连接（电脑备用通道）",
+                    subtitle = "校园网等隔离网络里电脑搜不到手机时，可改用蓝牙直连（需先把手机和电脑完成系统蓝牙配对）",
+                    granted = state.bluetoothGranted
+                ) {
+                    bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            }
         }
 
         SectionHeader("同步设置")
@@ -540,6 +559,12 @@ private fun readUiState(context: Context): UiState {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else true,
+        bluetoothGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT
             ) == PackageManager.PERMISSION_GRANTED
         } else true,
         netRunning = NetworkManager.isRunning,

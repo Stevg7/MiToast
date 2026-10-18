@@ -25,6 +25,9 @@ public partial class App : Application
         // 主窗口是透明通知宿主，关闭它不应退出程序；仅托盘“退出”才结束
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
+        // 开机自启：启动项记下的 exe 已不在（程序换过目录）时改写到当前路径，避免开机静默拉起失败
+        AutoStartService.SyncPathOnStartup();
+
         // 提前加载设置与历史
         _ = AppSettings.Instance;
         _ = HistoryService.Instance;

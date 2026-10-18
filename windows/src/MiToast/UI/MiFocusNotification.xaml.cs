@@ -106,13 +106,19 @@ public partial class MiFocusNotification : UserControl
     private static double CalculateProgressStageBarHeight() => 24;
     private static double CalculatePickupStageBarHeight(int total) => 16;
 
-    private double CalculateTextHeight(TextBlock tb)
+    // 标题/提示/正文是 Emoji.Wpf.TextBlock（彩色 Emoji），阶段标签是原生 TextBlock，
+    // 两者都以 FrameworkElement 测量；文本分别取自各自的 Text 属性
+    private double CalculateTextHeight(Emoji.Wpf.TextBlock tb) => MeasureTextHeight(tb, tb.Text);
+
+    private double CalculateTextHeight(TextBlock tb) => MeasureTextHeight(tb, tb.Text);
+
+    private double MeasureTextHeight(FrameworkElement fe, string? text)
     {
-        if (string.IsNullOrEmpty(tb.Text)) return 0;
+        if (string.IsNullOrEmpty(text)) return 0;
         double available = Width > 0 ? Width - 48 : 432;
         if (available < 80) available = 432;
-        tb.Measure(new Size(available, double.PositiveInfinity));
-        return tb.DesiredSize.Height;
+        fe.Measure(new Size(available, double.PositiveInfinity));
+        return fe.DesiredSize.Height;
     }
 
     private void LoadData()
@@ -728,6 +734,8 @@ public partial class MiFocusNotification : UserControl
     /// </summary>
     private void ApplyTitleText()
     {
+        // Emoji.Wpf 的 TextBlock 内部以 Inlines 为准：Text dp 同值赋值不触发重建，
+        // 先 Clear 再设 Text 会把标题清空——统一走 Inlines 构建
         TitleText.Inlines.Clear();
         string title = DisplayTitle;
 
@@ -750,19 +758,18 @@ public partial class MiFocusNotification : UserControl
             }
         }
 
-        TitleText.Text = title;
+        TitleText.Inlines.Add(new Run(title));
     }
 
     private void BuildStageBar(int current, int total, string category = "delivery")
     {
         StageBar.Children.Clear();
 
-        // 外卖配送用手机同款的骑手进度条；取餐等其他类别保留圆点阶段条
-        if (category == "delivery")
-        {
-            BuildDeliveryRouteBar(current, total);
-            return;
-        }
+        // 外卖配送走动画路线条（EnsureDeliveryRouteBar/AnimateDeliveryBarTo），这里只画
+        // 取餐等其他类别的圆点阶段条；清场时同步失效动画条的引用。
+        _deliveryFill = null;
+        _deliveryRiderTransform = null;
+        _deliveryBarWidth = 0;
 
         StageBar.HorizontalAlignment = HorizontalAlignment.Left;
         int segments = total - 1;
@@ -805,17 +812,28 @@ public partial class MiFocusNotification : UserControl
         StageBar.Children.Add(lastEllipse);
     }
 
-    /// <summary>
-    /// 外卖配送的手机同款进度条：圆角轨道 + 主题色填充到骑手位置，
-    /// 🛵 骑手在填充前端、🏪 商家在起点、🏁 终点在右（current/total 来自安卓端 7 档映射）。
-    /// 宽度对齐卡片内容区（RootBorder 左右各 20 内边距），列宽用 star 比例精确落在比例点。
-    /// </summary>
-    private void BuildDeliveryRouteBar(int current, int total)
-    {
-        double fraction = total > 0 ? Math.Clamp((double)current / total, 0.0, 1.0) : 0;
-        double barWidth = Math.Max(140, (Width > 0 ? Width : AppSettings.Instance.CardWidth) - 40);
+    // ---------- 配送卡路线条（持久元素 + 平滑动画） ----------
 
+    /// <summary>外卖路线条的持久元素：进度变化只动画更新，不重建，避免瞬间跳变。</summary>
+    private Border? _deliveryFill;
+    private TranslateTransform? _deliveryRiderTransform;
+    private double _deliveryBarWidth;
+    private double _deliveryFraction = -1;
+
+    private static readonly TimeSpan DeliveryAnimDuration = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>外卖配送的手机同款进度条：圆角轨道 + 主题色填充到骑手位置，
+    /// 🛵 骑手在填充前端、🏪 商家在起点、🏁 终点在右。首次构建持久元素，
+    /// 之后 [AnimateDeliveryBarTo] 只更新目标值并播放过渡动画；卡片宽度变化时重建。</summary>
+    private void EnsureDeliveryRouteBar()
+    {
+        double barWidth = Math.Max(140, (Width > 0 ? Width : AppSettings.Instance.CardWidth) - 40);
+        if (_deliveryFill != null && Math.Abs(barWidth - _deliveryBarWidth) < 0.5) return;
+
+        StageBar.Children.Clear();
         StageBar.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _deliveryBarWidth = barWidth;
+
         var grid = new Grid { Height = 24, Width = barWidth };
 
         grid.Children.Add(new Border
@@ -826,20 +844,20 @@ public partial class MiFocusNotification : UserControl
             Background = TrackDotBrush
         });
 
-        var overlay = new Grid();
-        overlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fraction * 100, GridUnitType.Star) });
-        overlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength((1 - fraction) * 100 + 0.001, GridUnitType.Star) });
-
-        var fill = new Border
+        // 填充条：左对齐定宽条，动画只改 Width（不用 ScaleX，圆角不被横向压扁）
+        _deliveryFill = new Border
         {
             Background = AccentDotBrush,
-            CornerRadius = new CornerRadius(4, 0, 0, 4),
+            CornerRadius = new CornerRadius(4),
             Height = 8,
+            Width = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(fill, 0);
-        overlay.Children.Add(fill);
+        grid.Children.Add(_deliveryFill);
 
+        // 骑手：位移跟随填充前端（TranslateTransform.X 动画，不触发布局）
+        _deliveryRiderTransform = new TranslateTransform(0, 0);
         var rider = new TextBlock
         {
             Text = "🛵",
@@ -847,13 +865,11 @@ public partial class MiFocusNotification : UserControl
             FontFamily = new FontFamily("Segoe UI Emoji"),
             Foreground = Brushes.White, // 单色字形渲染时的可见色（彩色字体生效时忽略）
             VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 0, -13, 0)
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 0, 0, 4),
+            RenderTransform = _deliveryRiderTransform
         };
-        Grid.SetColumn(rider, 0);
-        overlay.Children.Add(rider);
-
-        grid.Children.Add(overlay);
+        grid.Children.Add(rider);
 
         var store = new TextBlock
         {
@@ -865,7 +881,6 @@ public partial class MiFocusNotification : UserControl
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(3, 0, 0, 0)
         };
-        Grid.SetColumnSpan(store, 2);
         grid.Children.Add(store);
 
         var flag = new TextBlock
@@ -878,10 +893,47 @@ public partial class MiFocusNotification : UserControl
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 0, 3, 0)
         };
-        Grid.SetColumnSpan(flag, 2);
         grid.Children.Add(flag);
 
         StageBar.Children.Add(grid);
+
+        // 重建后从当前进度瞬时落位，不播动画
+        double f = _deliveryFraction >= 0 ? _deliveryFraction : 0;
+        _deliveryFill.Width = f * barWidth;
+        _deliveryRiderTransform.X = RiderX(f);
+        _deliveryFraction = f;
+    }
+
+    /// <summary>骑手位移目标：填充前端附近（与旧版右对齐 + 负边距的落位一致）。</summary>
+    private double RiderX(double fraction) => fraction * _deliveryBarWidth - 13;
+
+    /// <summary>把路线条平滑推进到目标比例：填充宽度与骑手位移各自播 500ms 缓出动画，
+    /// 重叠调用时新动画从当前值接管（BeginAnimation 默认 Replace），视觉连续不跳变。</summary>
+    private void AnimateDeliveryBarTo(double fraction)
+    {
+        EnsureDeliveryRouteBar();
+        fraction = Math.Clamp(fraction, 0, 1);
+        if (_deliveryFill == null || _deliveryRiderTransform == null) return;
+        if (Math.Abs(fraction - _deliveryFraction) < 0.001) return;
+        bool firstShow = _deliveryFraction < 0;
+        _deliveryFraction = fraction;
+
+        double targetWidth = fraction * _deliveryBarWidth;
+        double targetX = RiderX(fraction);
+
+        if (firstShow)
+        {
+            // 首次出现：直接落位，卡片弹出本身已有动画，进度条不再播一次
+            _deliveryFill.Width = targetWidth;
+            _deliveryRiderTransform.X = targetX;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        _deliveryFill.BeginAnimation(WidthProperty,
+            new DoubleAnimation(targetWidth, DeliveryAnimDuration) { EasingFunction = ease });
+        _deliveryRiderTransform.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(targetX, DeliveryAnimDuration) { EasingFunction = ease });
     }
 
     // ---------- 配送卡连续进度（距离 / ETA 融合） ----------
@@ -909,8 +961,8 @@ public partial class MiFocusNotification : UserControl
     /// <summary>
     /// 配送卡的连续进度：安卓端 7 档阶段映射只作下限，通知文本里的剩余距离
     /// （距您1.2公里）与预计送达时刻各自折算成百分比后取最大值——骑手越近、
-    /// 越接近 ETA，进度条越满，不再困在某一档上。15 秒本地走时让进度在两次
-    /// 推送之间也朝 ETA 推进（更新到达时以最新数据重算）。
+    /// 越接近 ETA，进度条越满，不再困在某一档上。5 秒本地走时 + 500ms 过渡动画
+    /// 让进度在两次推送之间也朝 ETA 平滑推进（更新到达时以最新数据重算）。
     /// </summary>
     private void ApplyDeliveryProgress()
     {
@@ -961,7 +1013,8 @@ public partial class MiFocusNotification : UserControl
         {
             _lastDeliveryPercentShown = shown;
             ProgressPercentText.Text = $"{shown}%";
-            BuildStageBar(shown, 100, "delivery");
+            // 只动画更新路线条，不整体重建（跳变→平滑过渡）
+            AnimateDeliveryBarTo(shown / 100.0);
         }
         UpdateDeliveryTick();
     }
@@ -972,7 +1025,8 @@ public partial class MiFocusNotification : UserControl
                        _deliveryEta.HasValue && _deliveryEta.Value > DateTime.Now;
         if (ticking && _deliveryTickTimer == null)
         {
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            // 5 秒一拍：配合 500ms 过渡动画，两次推送之间也细腻连续地朝 ETA 推进
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             timer.Tick += (_, _) => ApplyDeliveryProgress();
             timer.Start();
             _deliveryTickTimer = timer;
