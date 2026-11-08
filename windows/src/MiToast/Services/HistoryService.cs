@@ -14,6 +14,10 @@ namespace MiToast.Services;
 /// （文件经 DPAPI 按当前用户凭据加密，见 <see cref="SensitiveStorage"/>）。
 /// 写入前按"相同内容"去重：应用 + 标题 + 正文完全相同的通知合并为一条（取最新时间置顶），
 /// 用于抑制音乐卡片反复抓取等场景下相同内容通知在历史里堆成一片。
+/// 另按"同一通知槽位实时刷新"合并：导航距离、下载百分比这类同一通知（应用 + Key）以秒级
+/// 间隔反复改文案的更新，窗口内只保留最新一条状态——否则一次骑行导航几千条播报会把
+/// 10000 条历史库灌满、把更早的真实记录挤掉。仅对状态流分类（progress/system/general）
+/// 生效，聊天、支付、外卖等承载内容的分类逐条保留。
 /// 内存与磁盘都不保存图标（Add 时剥离 IconBase64），10000 条规模下内存可控。
 /// 写盘采用防抖合并：通知突发到达时不会每条都全量序列化写文件，
 /// 而是在静默 1.5 秒后于后台线程一次写入；退出时由 Flush() 兜底落盘。
@@ -25,6 +29,15 @@ public class HistoryService
 
     private const int MaxItems = 10000;
     private const int SaveDebounceMs = 1500;
+
+    /// <summary>同一通知槽位连续刷新的合并窗口：窗口内的多次更新只保留最新一条状态。</summary>
+    private const long SlotRefreshWindowMs = 30_000;
+
+    /// <summary>只合并"状态流"分类：这些分类的同槽位更新是实时刷新，旧状态没有独立信息量。</summary>
+    private static readonly HashSet<string> StreamCategories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "progress", "system", "general"
+    };
 
     private readonly List<NotificationMessage> _items = new();
     private readonly object _lock = new();
@@ -52,6 +65,7 @@ public class HistoryService
 
         lock (_lock)
         {
+            if (MergeSlotRefresh(message)) return;
             RemoveDuplicate(message);
             _items.Insert(0, StripIcon(message));
             if (_items.Count > MaxItems)
@@ -76,6 +90,7 @@ public class HistoryService
             foreach (var message in messages)
             {
                 if (message == null) continue;
+                if (MergeSlotRefresh(message)) continue;
                 RemoveDuplicate(message);
                 _items.Insert(0, StripIcon(message));
             }
@@ -156,6 +171,32 @@ public class HistoryService
         }
     }
 
+    /// <summary>
+    /// 同一通知槽位的实时刷新合并：应用 + Key 相同、且都属于状态流分类的通知，
+    /// 在 <see cref="SlotRefreshWindowMs"/> 窗口内的多次更新只保留最新一条状态
+    /// （导航播报、下载百分比每秒都在改文案，旧状态已被覆盖、没有独立信息量）。
+    /// 返回 true 表示 message 已被丢弃（窗口内已有更新的一条）；
+    /// 返回 false 时若命中过更旧的同槽位条目，已将其移除，由调用方照常插入置顶。
+    /// 需在 _lock 内调用。
+    /// </summary>
+    private bool MergeSlotRefresh(NotificationMessage message)
+    {
+        if (message.Key.Length == 0 || !StreamCategories.Contains(CategoryOf(message))) return false;
+
+        int existing = _items.FindIndex(m =>
+            m.Key == message.Key && m.PackageName == message.PackageName &&
+            StreamCategories.Contains(CategoryOf(m)) &&
+            Math.Abs(message.Timestamp - m.Timestamp) <= SlotRefreshWindowMs);
+        if (existing < 0) return false;
+        if (_items[existing].Timestamp >= message.Timestamp) return true;
+
+        _items.RemoveAt(existing);
+        return false;
+    }
+
+    private static string CategoryOf(NotificationMessage m) =>
+        string.IsNullOrEmpty(m.Category) ? "general" : m.Category;
+
     public List<NotificationMessage> GetAll()
     {
         lock (_lock)
@@ -216,6 +257,7 @@ public class HistoryService
                     _items.Clear();
                     foreach (var m in list)
                     {
+                        if (MergeSlotRefresh(m)) continue;
                         RemoveDuplicate(m);
                         _items.Add(m);
                         if (_items.Count >= MaxItems) break;

@@ -734,11 +734,9 @@ public partial class MiFocusNotification : UserControl
     /// </summary>
     private void ApplyTitleText()
     {
-        // Emoji.Wpf 的 TextBlock 内部以 Inlines 为准：Text dp 同值赋值不触发重建，
-        // 先 Clear 再设 Text 会把标题清空——统一走 Inlines 构建
-        TitleText.Inlines.Clear();
         string title = DisplayTitle;
 
+        // 外卖 ETA 高亮：拆三段原生 Run（走 WPF 字体链，中文正常；该文案本身不含 Emoji）
         if (Message.Category == "delivery")
         {
             // HH:mm 优先（预计18:34送达），退而高亮 N分钟（预计30分钟后送达）
@@ -746,6 +744,7 @@ public partial class MiFocusNotification : UserControl
             if (!match.Success) match = Regex.Match(title, @"^(.*?)(\d+分钟)(.*)$");
             if (match.Success)
             {
+                TitleText.Inlines.Clear();
                 if (match.Groups[1].Value.Length > 0)
                     TitleText.Inlines.Add(new Run(match.Groups[1].Value));
                 TitleText.Inlines.Add(new Run(match.Groups[2].Value)
@@ -758,7 +757,10 @@ public partial class MiFocusNotification : UserControl
             }
         }
 
-        TitleText.Inlines.Add(new Run(title));
+        // 其余交给 Emoji.Wpf 自行分段解析（与正文同一条路径）：中文落原生 Run 走字体链，
+        // Emoji 落彩色字形。切勿先 Inlines.Clear() 再赋同值 Text —— 依赖属性无变化时不会重建，
+        // 标题会直接空白；也勿用 EmojiInline 包整串，它按表情字体出字形，中文会变豆腐块
+        TitleText.Text = title;
     }
 
     private void BuildStageBar(int current, int total, string category = "delivery")

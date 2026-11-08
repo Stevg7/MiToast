@@ -753,7 +753,12 @@ public class NetworkManager
                         var list = listProp.Deserialize<List<NotificationMessage>>();
                         if (list != null && list.Count > 0)
                         {
-                            HistoryService.Instance.AddRange(list);
+                            // 离线历史同步同样过滤导航秒级播报，避免旧记录灌满历史库
+                            var filtered = NotificationNoiseFilter.Filter(list);
+                            if (filtered.Count > 0)
+                            {
+                                HistoryService.Instance.AddRange(filtered);
+                            }
                             // 满批次说明手机端可能还有更早的离线记录，用新游标继续拉取下一批
                             if (list.Count >= HistorySyncBatchSize)
                             {

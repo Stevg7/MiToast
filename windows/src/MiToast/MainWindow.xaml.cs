@@ -225,6 +225,10 @@ public partial class MainWindow : Window
 
     private void OnNotificationReceived(object? sender, NotificationMessage message)
     {
+        // 导航应用的秒级播报（高德「xx米后右转」等）：不记录历史、不弹卡片。
+        // 手机端已过滤时这里不会命中，作为旧版本手机端的兜底。
+        if (NotificationNoiseFilter.IsNavigationNoise(message)) return;
+
         Dispatcher.Invoke(() =>
         {
             HistoryService.Instance.Add(message);
@@ -595,30 +599,35 @@ public partial class MainWindow : Window
     /// 让宿主保持在置顶层最上，且只在真的被压住时才动手：掉出置顶层，或有外人的
     /// 置顶窗口（任务栏、别家置顶工具）盖在上面。已在理想位置时零动作——自家的
     /// ToolTip、托盘菜单这些置顶弹出压在卡片上方属于正常状态，绝不能被压回。
-    /// 动手时先抬宿主，再把自家置顶弹出按原相对次序压回宿主之上。
+    /// 任务栏/开始菜单的 shell 弹出面板（「显示隐藏的图标」溢出面板、音量/日历等）
+    /// 例外：系统面板永远压在通知卡片之上，宿主不得抬到它们上面，否则卡片会盖住
+    /// 用户正在操作的托盘面板；重新抬升时以此为天花板，插到面板正下方。
     /// </summary>
     private void EnsureTopmost(IntPtr hwnd)
     {
         bool inTopmostBand = (GetWindowLong(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
         bool covered = false;
-        if (inTopmostBand)
+        IntPtr ceiling = IntPtr.Zero;
+        // 扫完宿主上方所有窗口：既看有没有外人压着（covered），也找宿上最近的
+        // 可见 shell 面板（ceiling）。不能遇到外人就 break——面板可能还在更上方
+        for (var h = GetWindow(hwnd, GW_HWNDPREV); h != IntPtr.Zero; h = GetWindow(h, GW_HWNDPREV))
         {
-            // Z 序里置顶层恒排在普通层之上，宿主上方只可能是置顶窗口；
-            // 本进程的弹出（ToolTip/托盘菜单）压在上方不算被压住，外人才算
-            for (var h = GetWindow(hwnd, GW_HWNDPREV); h != IntPtr.Zero; h = GetWindow(h, GW_HWNDPREV))
+            if (IsOwnProcessWindow(h)) continue;
+            if (!IsWindowVisible(h)) continue;
+            if (IsShellFlyoutWindow(h))
             {
-                if (!IsOwnProcessWindow(h))
-                {
-                    covered = true;
-                    break;
-                }
+                if (ceiling == IntPtr.Zero) ceiling = h;
+                continue;
             }
+            if (ceiling == IntPtr.Zero) covered = true;
         }
-        if (inTopmostBand && !covered) return;
+        // 已在置顶层、没被外人压住、也没有面板需要避让：零动作
+        if (inTopmostBand && !covered && ceiling == IntPtr.Zero) return;
 
-        // 抬回置顶层最上（不抢焦点，保持 NOACTIVATE）
+        // 抬回置顶层（不抢焦点，保持 NOACTIVATE）；有 shell 面板时插到它正下方，
+        // 保持置顶但不盖住面板
         Topmost = true;
-        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+        SetWindowPos(hwnd, ceiling != IntPtr.Zero ? ceiling : HWND_TOPMOST, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
         // 自家置顶弹出（ToolTip / 托盘菜单）自下而上重新压到顶，相对次序不变
@@ -637,6 +646,24 @@ public partial class MainWindow : Window
             SetWindowPos(popups[i], HWND_TOPMOST, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+    }
+
+    /// <summary>
+    /// 任务栏/开始菜单的 shell 弹出面板：Win11「显示隐藏的图标」溢出面板
+    /// （TopLevelWindowForOverflowXamlIsland）、Win10 同名面板（NotifyIconOverflowWindow）、
+    /// Win11 开始菜单/快速设置/日历等 XAML 面板。它们都是 explorer 的置顶窗口，
+    /// 用户打开时要能正常操作，通知卡片不得压在上面。
+    /// 任务栏本身（Shell_TrayWnd）不在此列：它只占屏幕边条、不与卡片重叠，
+    /// 让它当“天花板”反而会把卡片压到别的置顶窗口之下。
+    /// </summary>
+    private static bool IsShellFlyoutWindow(IntPtr hwnd)
+    {
+        var sb = new System.Text.StringBuilder(64);
+        if (GetClassName(hwnd, sb, sb.Capacity) == 0) return false;
+        return sb.ToString() is "TopLevelWindowForOverflowXamlIsland"
+            or "NotifyIconOverflowWindow"
+            or "XamlExplorerHostIslandWindow"
+            or "XamlExplorerHostIslandWindow_WASDK";
     }
 
     private static bool IsOwnProcessWindow(IntPtr hwnd)
@@ -659,19 +686,20 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// 判定前台窗口是否为「沉浸全屏」——需要宿主让位、通知暂缓的窗口：
-    /// 可见、未最小化、未最大化，铺满其所在显示器（rcMonitor 整块，含任务栏带），
-    /// 且该显示器就是宿主所在显示器（别的显示器上的全屏不遮挡卡片，不改变宿主行为）。
-    /// 与旧版相比放宽两层：① 铺满整屏不再要求无标题栏——个别播放器的全屏实现
-    /// 保留 WS_CAPTION，非最大化窗口能把任务栏带一起盖住，只能是全屏意图；
-    /// ② 无标题栏的窗口覆盖工作区 rcWork（任务栏仍可见的无边框全屏）也算。
-    /// 仍排除最大化窗口（含盖住自动隐藏任务栏的场景）：那是普通用法，卡片照常置顶。
-    /// 容差吸收 DWM 外扩边框与取整误差。
+    /// 可见、未最小化、铺满其所在显示器，且该显示器就是宿主所在显示器
+    /// （别的显示器上的全屏不遮挡卡片，不改变宿主行为）。
+    /// 三层判定（容差吸收 DWM 外扩边框与取整误差）：
+    /// ① 铺满整块显示器 rcMonitor（含任务栏带）——不论是否带最大化标记都算全屏，
+    ///    部分浏览器/播放器的全屏实现会保留 WS_MAXIMIZE；
+    /// ② 浏览器最大化/网页全屏——B 站等「网页全屏」只把页面铺满浏览器窗口，
+    ///    窗口本身仍是最大化，系统层面看不出全屏，只能按「浏览器 + 铺满工作区」近似；
+    /// ③ 无标题栏窗口覆盖工作区 rcWork（任务栏仍可见的无边框全屏）。
+    /// 其余最大化窗口（普通程序的最大化，含盖住自动隐藏任务栏的场景）按普通用法处理。
     /// </summary>
     private bool IsImmersiveFullscreenOnHostMonitor(IntPtr fg, IntPtr host)
     {
         if (!IsWindowVisible(fg)) return false;
         if (IsIconic(fg)) return false;
-        if (IsZoomed(fg)) return false;
 
         IntPtr fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         IntPtr hostMon = MonitorFromWindow(host, MONITOR_DEFAULTTONEAREST);
@@ -683,17 +711,55 @@ public partial class MainWindow : Window
 
         const int tol = 8;
         RECT m = mi.rcMonitor;
-        if (r.Left <= m.Left + tol && r.Top <= m.Top + tol &&
-            r.Right >= m.Right - tol && r.Bottom >= m.Bottom - tol)
+        bool coversMonitor = r.Left <= m.Left + tol && r.Top <= m.Top + tol &&
+                             r.Right >= m.Right - tol && r.Bottom >= m.Bottom - tol;
+        bool zoomed = IsZoomed(fg);
+
+        // ① 铺满整块显示器：非最大化窗口只能是全屏意图；最大化窗口仅浏览器视为全屏，
+        //    避免「任务栏自动隐藏 + 普通程序最大化」把通知永久压掉
+        if (coversMonitor) return !zoomed || IsBrowserWindow(fg);
+
+        // ② 浏览器最大化（网页全屏/视频网页全屏）：页面铺满工作区，按沉浸处理
+        if (zoomed)
         {
-            return true;
+            if (!IsBrowserWindow(fg)) return false;
+            RECT w = mi.rcWork;
+            return r.Left <= w.Left + tol && r.Top <= w.Top + tol &&
+                   r.Right >= w.Right - tol && r.Bottom >= w.Bottom - tol;
         }
 
-        // 只铺满工作区（任务栏可见）时，有标题栏的窗口按普通最大化/拉伸用法处理
+        // ③ 只铺满工作区（任务栏可见）时，有标题栏的普通窗口按普通用法处理
         if (((uint)GetWindowLong(fg, GWL_STYLE) & WS_CAPTION) != 0) return false;
-        RECT w = mi.rcWork;
-        return r.Left <= w.Left + tol && r.Top <= w.Top + tol &&
-               r.Right >= w.Right - tol && r.Bottom >= w.Bottom - tol;
+        RECT work = mi.rcWork;
+        return r.Left <= work.Left + tol && r.Top <= work.Top + tol &&
+               r.Right >= work.Right - tol && r.Bottom >= work.Bottom - tol;
+    }
+
+    /// <summary>
+    /// 浏览器进程名：网页全屏（B 站「网页全屏」、视频播放器网页全屏等）只把页面
+    /// 铺满浏览器窗口，窗口本身保持最大化——按进程名识别浏览器后，最大化也按
+    /// 沉浸全屏处理。Electron 应用同样用 Chrome_WidgetWin_1，但进程名不同，不会误伤。
+    /// </summary>
+    private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "msedge", "chrome", "firefox", "brave", "opera", "vivaldi",
+        "360se", "360chrome", "qqbrowser", "sogouexplorer", "liebao"
+    };
+
+    private static bool IsBrowserWindow(IntPtr hwnd)
+    {
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0) return false;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            return BrowserProcessNames.Contains(process.ProcessName);
+        }
+        catch
+        {
+            // 进程刚退出：按非浏览器处理
+            return false;
+        }
     }
 
     // ---------- 全屏期间的通知暂缓 ----------

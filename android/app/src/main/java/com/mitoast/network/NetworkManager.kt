@@ -210,12 +210,16 @@ object NetworkManager {
     }
 
     fun executeOpenApp(packageName: String) {
-        // Android 10+ 后台启动 Activity 限制（BAL）：App 在后台时直接 startActivity
-        // 会被系统静默拦截。优先用 Shizuku（shell uid，有后台启动权限）执行 monkey 拉起，
-        // Shizuku 不可用时回退常规启动（App 在前台时仍可生效）。
+        // 优先切到该包已有的任务（保留原 Activity 栈，不新开实例）；
+        // 应用没在运行或切换命令失败时，再走原来的 monkey / Intent 启动。
+        // 全部依赖 Shizuku 的 shell 权限，Shizuku 不可用时保持原有兜底行为。
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (com.mitoast.shizuku.ShizukuHelper.isAvailable) {
+                    if (com.mitoast.shizuku.AppTaskSwitcher.bringToFront(packageName)) {
+                        Log.i(TAG, "openApp: switched to existing task of $packageName")
+                        return@launch
+                    }
                     val cmd = "monkey -p $packageName -c android.intent.category.LAUNCHER 1"
                     val result = com.mitoast.shizuku.ShizukuHelper.execute(cmd)
                     Log.d(TAG, "openApp via Shizuku: $result")

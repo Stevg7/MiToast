@@ -7,11 +7,16 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 object ShizukuHelper {
 
     private const val TAG = "MiToastShizuku"
     private const val SHIZUKU_REQUEST_CODE = 10086
+
+    /** 单条 shell 命令的最长执行时间，超时杀掉进程避免调用方无限阻塞。 */
+    private const val COMMAND_TIMEOUT_MS = 10_000L
 
     /** Shizuku 已安装且服务正在运行（binder 可 ping 通） */
     val isRunning: Boolean get() {
@@ -104,19 +109,61 @@ object ShizukuHelper {
                 null, arrayOf("sh", "-c", command), null, null
             ) as Process
 
-            val stdout = process.inputStream.bufferedReader().readText()
-            val stderr = process.errorStream.bufferedReader().readText()
-            val exitCode = process.waitFor()
+            val stdoutFuture = CompletableFuture.supplyAsync {
+                runCatching { process.inputStream.bufferedReader().use { it.readText() } }
+                    .getOrElse { "" }
+            }
+            val stderrFuture = CompletableFuture.supplyAsync {
+                runCatching { process.errorStream.bufferedReader().use { it.readText() } }
+                    .getOrElse { "" }
+            }
+            val exited = waitForExit(process)
+            if (!exited) {
+                process.destroyForcibly()
+                Log.w(TAG, "sh '$command' timed out after ${COMMAND_TIMEOUT_MS}ms")
+                return@withContext "ERROR(timeout): $command"
+            }
+            val exitCode = process.exitValue()
+            val stdout = stdoutFuture.get(2, TimeUnit.SECONDS).trim()
+            val stderr = stderrFuture.get(2, TimeUnit.SECONDS).trim()
 
-            val output = stdout.trim()
-            val err = stderr.trim()
-            Log.d(TAG, "sh '$command' -> exit=$exitCode out='$output' err='$err'")
+            Log.d(TAG, "sh '$command' -> exit=$exitCode out='$stdout' err='$stderr'")
 
-            if (exitCode == 0) output.ifEmpty { "OK" }
-            else "ERROR($exitCode): ${err.ifEmpty { output }}"
+            if (exitCode == 0) stdout.ifEmpty { "OK" }
+            else "ERROR($exitCode): ${stderr.ifEmpty { stdout }}"
         } catch (e: Exception) {
             Log.e(TAG, "execute failed: $command", e)
             "EXCEPTION: ${e.message}"
+        }
+    }
+
+    /**
+     * 等待进程退出（带超时）。
+     *
+     * Shizuku 的 RemoteProcess 没有实现 waitFor(timeout)，且 exitValue() 在进程
+     * 未退出时抛的是 IllegalArgumentException（而不是标准的 IllegalThreadStateException），
+     * 调 java.lang.Process.waitFor(timeout) 会炸，只能手动轮询。
+     */
+    private fun waitForExit(process: Process): Boolean {
+        val deadline = System.currentTimeMillis() + COMMAND_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                process.exitValue()
+                return true
+            } catch (_: IllegalArgumentException) {
+            } catch (_: IllegalThreadStateException) {
+            }
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                return false
+            }
+        }
+        return try {
+            process.exitValue()
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

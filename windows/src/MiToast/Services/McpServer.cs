@@ -29,7 +29,7 @@ namespace MiToast.Services;
 public static class McpCore
 {
     public const string ServerName = "mitoast-history";
-    public const string ServerVersion = "1.3.0";
+    public const string ServerVersion = "1.4.0";
     public const string ProtocolVersion = "2024-11-05";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -108,6 +108,7 @@ public static class McpCore
                 name = "query_notifications",
                 description = "查询 MiToast 保存的历史通知。返回按时间倒序的通知列表（含应用名、标题、正文、时间、分类），" +
                               "供 Agent 阅读后总结通知内容。" +
+                              "同一通知的秒级实时刷新（导航播报、下载百分比等）读取时只保留最新一条状态，不逐条返回。" +
                               "category 支持：chat（即时消息）/music（媒体播放）/payment（支付银行账单）/" +
                               "verification（验证码）/delivery（外卖配送）/pickup（到店取餐）/order（订单物流）/" +
                               "promo（推广推荐）/system（系统设备）/schedule（日程课程）/progress（其它进度）/general（未分类）。" +
@@ -128,7 +129,8 @@ public static class McpCore
             new
             {
                 name = "notification_stats",
-                description = "统计历史通知的数量分布（按应用、按分类分组），默认统计最近 24 小时，供 Agent 掌握通知概况。",
+                description = "统计历史通知的数量分布（按应用、按分类分组），默认统计最近 24 小时，供 Agent 掌握通知概况。" +
+                              "与 query_notifications 同一读取口径：秒级实时刷新折叠后计数。",
                 inputSchema = new
                 {
                     type = "object",
@@ -187,7 +189,7 @@ public static class McpCore
             if (!string.IsNullOrEmpty(text))
             {
                 var list = JsonSerializer.Deserialize<List<NotificationMessage>>(text);
-                if (list != null) return list;
+                if (list != null) return CollapseSlotRefresh(list);
             }
         }
         catch
@@ -195,6 +197,50 @@ public static class McpCore
             // 文件被主程序写入过程中读到半个文件时忽略，返回空
         }
         return new List<NotificationMessage>();
+    }
+
+    /// <summary>同一通知槽位连续刷新的读取窗口，与 HistoryService 入库合并口径一致。</summary>
+    private const long SlotRefreshWindowMs = 30_000;
+
+    /// <summary>只折叠"状态流"分类：这些分类的同槽位更新是实时刷新，旧状态没有独立信息量。</summary>
+    private static readonly HashSet<string> StreamCategories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "progress", "system", "general"
+    };
+
+    /// <summary>
+    /// 读取范围收窄：同一通知槽位（应用 + Key）的秒级实时刷新（导航播报、下载百分比等）
+    /// 折叠为每段最新一条状态，避免刷屏条目占满 limit 名额、淹没真正要看的通知。
+    /// 与 HistoryService 的入库合并同一口径，这里兜底折叠旧版本已落盘的刷屏历史；
+    /// 承载内容的分类（chat/payment/delivery 等）逐条保留，时间顺序不变。
+    /// </summary>
+    private static List<NotificationMessage> CollapseSlotRefresh(List<NotificationMessage> items)
+    {
+        var dropped = new HashSet<NotificationMessage>();
+        foreach (var slot in items.Where(m => m != null && m.Key.Length > 0)
+                                  .GroupBy(m => (m.PackageName, m.Key)))
+        {
+            var ordered = slot.OrderBy(m => m.Timestamp).ToList();
+            if (!StreamCategories.Contains(string.IsNullOrEmpty(ordered[0].Category) ? "general" : ordered[0].Category))
+            {
+                continue;
+            }
+
+            int runStart = 0;
+            for (int i = 1; i <= ordered.Count; i++)
+            {
+                if (i < ordered.Count && ordered[i].Timestamp - ordered[i - 1].Timestamp <= SlotRefreshWindowMs)
+                {
+                    continue; // 同一段连续刷新
+                }
+                for (int j = runStart; j < i - 1; j++)
+                {
+                    dropped.Add(ordered[j]); // 每段只保留最新一条
+                }
+                runStart = i;
+            }
+        }
+        return dropped.Count == 0 ? items : items.Where(m => !dropped.Contains(m)).ToList();
     }
 
     private static string QueryNotifications(JsonElement args)

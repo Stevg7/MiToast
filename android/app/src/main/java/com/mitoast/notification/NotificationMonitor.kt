@@ -188,6 +188,13 @@ class NotificationMonitor : NotificationListenerService() {
         // HyperOS 焦点通知的文案在 miui.focus.param JSON 里（标准字段可能为空）
         val hasFocusContent = extras.containsKey("miui.focus.param")
 
+        // 导航应用秒级播报（高德「xx米后右转」「沿xx路直行xx米」）：不记录、不转发。
+        // 一次骑行可产生上千条，会淹没历史记录并堵塞同步链路。
+        if (NavigationNoiseFilter.shouldDrop(sbn.packageName, title, text, bigText)) {
+            Log.d(TAG, "Skip navigation noise: ${sbn.packageName} title=${title.take(24)}")
+            return false
+        }
+
         return title.isNotBlank() || text.isNotBlank() || bigText.isNotBlank() ||
                bigTitle.isNotBlank() || subText.isNotBlank() || t.isNotBlank() ||
                hasFocusContent
