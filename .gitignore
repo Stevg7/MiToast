@@ -12,22 +12,34 @@ android/captures/
 *.class
 android/app/release/
 
+# 通用兜底：任何层级的 Gradle 构建产物与本地 SDK 路径配置
+.gradle/
+build/
+local.properties
+
+# ===== 签名与密钥（绝不入库）=====
+*.jks
+*.keystore
+*.p12
+*.pfx
+signing.properties
+keystore.properties
+key.properties
+
 # ===== Windows / .NET (WPF) =====
-windows/src/**/bin/
-windows/src/**/obj/
+bin/
+obj/
 windows/dist/
 windows/dist-*/
-# 工具类 .NET 工程的构建产物（如 tools/FakePhone）
-tools/**/bin/
-tools/**/obj/
 windows/*.zip
 *.user
 *.suo
 *.pdb
 *.cache
 
-# ===== 个人数据（自动化生成） =====
+# ===== 个人数据与日志（自动化生成） =====
 notification-summaries.md
+*.log
 
 # ===== 系统 / 编辑器 =====
 .DS_Store
