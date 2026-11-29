@@ -549,8 +549,11 @@ public partial class MainWindow : Window
         // 时保持现状态：全屏游戏里打开托盘菜单，宿主不应弹回全屏画面上，
         // 暂缓通知也不应被放行
         bool? next;
-        if (fg == IntPtr.Zero || fg == host || IsOwnProcessWindow(fg))
+        if (fg == IntPtr.Zero || fg == host || IsOwnProcessWindow(fg) || IsShellOverlayWindow(fg))
         {
+            // 暂无前台（锁屏/切桌面）、自家窗口、或系统 shell 浮层（开始菜单、
+            // 搜索、通知中心/快速设置、任务视图、托盘溢出面板等）：保持现判定，
+            // 否则全屏时按 Win 键/调音量会让状态瞬间翻转并立刻补弹暂缓通知
             next = null;
         }
         else if (IsDesktopShellWindow(fg))
@@ -672,6 +675,49 @@ public partial class MainWindow : Window
         return pid == (uint)Environment.ProcessId;
     }
 
+    /// <summary>系统 shell 浮层所属进程：开始菜单、搜索、通知中心/快速设置、输入法候选等。</summary>
+    private static readonly HashSet<string> ShellOverlayProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ShellExperienceHost", "StartMenuExperienceHost", "SearchHost", "SearchUI", "TextInputHost"
+    };
+
+    /// <summary>
+    /// 系统 shell 浮层（不是"用户切换到了另一个应用"）：开始菜单、搜索面板、
+    /// 通知中心/快速设置、任务视图、任务栏及其托盘溢出面板等。前台落到这些窗口时
+    /// 应保持原有全屏判定，避免全屏中按 Win 键/调音量就被判定为"退出全屏"并补弹。
+    /// </summary>
+    private static bool IsShellOverlayWindow(IntPtr hwnd)
+    {
+        var sb = new System.Text.StringBuilder(64);
+        if (GetClassName(hwnd, sb, sb.Capacity) != 0)
+        {
+            switch (sb.ToString())
+            {
+                case "Shell_TrayWnd":
+                case "Shell_SecondaryTrayWnd":
+                case "NotifyIconOverflowWindow":
+                case "TopLevelWindowForOverflowXamlIsland":
+                case "XamlExplorerHostIslandWindow":
+                case "XamlExplorerHostIslandWindow_WASDK":
+                case "MultitaskingViewFrame":
+                case "TaskListThumbnailWnd":
+                    return true;
+            }
+        }
+
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0) return false;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            return ShellOverlayProcesses.Contains(process.ProcessName);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// 桌面 shell 窗口（Progman/WorkerW）不算全屏。点击桌面、显示桌面（Win+D）
     /// 时它就是前台窗口，矩形同样铺满显示器——按全屏处理会让通知在桌面上被
@@ -688,13 +734,12 @@ public partial class MainWindow : Window
     /// 判定前台窗口是否为「沉浸全屏」——需要宿主让位、通知暂缓的窗口：
     /// 可见、未最小化、铺满其所在显示器，且该显示器就是宿主所在显示器
     /// （别的显示器上的全屏不遮挡卡片，不改变宿主行为）。
-    /// 三层判定（容差吸收 DWM 外扩边框与取整误差）：
+    /// 两层判定（容差吸收 DWM 外扩边框与取整误差）：
     /// ① 铺满整块显示器 rcMonitor（含任务栏带）——不论是否带最大化标记都算全屏，
-    ///    部分浏览器/播放器的全屏实现会保留 WS_MAXIMIZE；
-    /// ② 浏览器最大化/网页全屏——B 站等「网页全屏」只把页面铺满浏览器窗口，
-    ///    窗口本身仍是最大化，系统层面看不出全屏，只能按「浏览器 + 铺满工作区」近似；
-    /// ③ 无标题栏窗口覆盖工作区 rcWork（任务栏仍可见的无边框全屏）。
-    /// 其余最大化窗口（普通程序的最大化，含盖住自动隐藏任务栏的场景）按普通用法处理。
+    ///    部分浏览器/播放器的全屏实现会保留 WS_MAXIMIZE；最大化窗口仅浏览器算，
+    ///    避免「任务栏自动隐藏 + 普通程序最大化」把通知永久压掉；
+    /// ② 无标题栏窗口覆盖工作区 rcWork（任务栏仍可见的无边框全屏）。
+    /// 浏览器普通最大化不算全屏；网页全屏（页面铺满但窗口不变）因此不再免打扰。
     /// </summary>
     private bool IsImmersiveFullscreenOnHostMonitor(IntPtr fg, IntPtr host)
     {
@@ -719,16 +764,7 @@ public partial class MainWindow : Window
         //    避免「任务栏自动隐藏 + 普通程序最大化」把通知永久压掉
         if (coversMonitor) return !zoomed || IsBrowserWindow(fg);
 
-        // ② 浏览器最大化（网页全屏/视频网页全屏）：页面铺满工作区，按沉浸处理
-        if (zoomed)
-        {
-            if (!IsBrowserWindow(fg)) return false;
-            RECT w = mi.rcWork;
-            return r.Left <= w.Left + tol && r.Top <= w.Top + tol &&
-                   r.Right >= w.Right - tol && r.Bottom >= w.Bottom - tol;
-        }
-
-        // ③ 只铺满工作区（任务栏可见）时，有标题栏的普通窗口按普通用法处理
+        // ② 只铺满工作区（任务栏可见）时，有标题栏的普通窗口按普通用法处理
         if (((uint)GetWindowLong(fg, GWL_STYLE) & WS_CAPTION) != 0) return false;
         RECT work = mi.rcWork;
         return r.Left <= work.Left + tol && r.Top <= work.Top + tol &&
@@ -736,9 +772,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 浏览器进程名：网页全屏（B 站「网页全屏」、视频播放器网页全屏等）只把页面
-    /// 铺满浏览器窗口，窗口本身保持最大化——按进程名识别浏览器后，最大化也按
-    /// 沉浸全屏处理。Electron 应用同样用 Chrome_WidgetWin_1，但进程名不同，不会误伤。
+    /// 浏览器进程名：仅用于识别「铺满整块显示器 + 带最大化标记」的真全屏变体
+    /// （部分浏览器的 F11/视频全屏会保留 WS_MAXIMIZE）。普通最大化不再据此判定。
     /// </summary>
     private static readonly HashSet<string> BrowserProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {

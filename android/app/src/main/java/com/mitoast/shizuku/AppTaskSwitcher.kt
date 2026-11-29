@@ -8,12 +8,11 @@ import kotlinx.coroutines.delay
  * 通过 Shizuku（shell uid）把指定包**已经存在**的任务切到前台，而不是重新启动一份。
  *
  * 流程：
- *  1. `dumpsys activity activities` 解析现有 task：包名、最近使用时间、是否可见、是否画中画；
+ *  1. `dumpsys activity activities` 解析现有 task：包名、最近使用时间、是否可见；
  *  2. 优先 `am task focus <taskId>`（AOSP 10 及以上，语义是 setFocusedTask →
  *     ActivityRecord.moveFocusableActivityToTop，把任务提到前台并恢复原 Activity 栈，
  *     不会重新走启动 Intent）；
  *  3. 命令不可用/失败时再试 `am stack move-task <taskId> <rootTaskId> true`；
- *  4. 画中画任务先把任务搬回普通任务栈，否则聚焦后仍是一个小窗，等于"点了没反应"。
  *
  * 所有命令都做能力探测与结果校验；全部失败返回 false，由调用方回退到原来的启动逻辑。
  */
@@ -32,7 +31,6 @@ object AppTaskSwitcher {
         val userId: Int?,
         val lastActiveTime: Long,
         val visible: Boolean?,
-        val pinned: Boolean,
         val order: Int
     )
 
@@ -66,9 +64,13 @@ object AppTaskSwitcher {
         }
 
         // 多个任务时选最近使用的；同等条件下优先主屏（display 0）和可见任务。
+        // Android 16 的 dump 不含 lastActiveTime：此时改用 topResumedActivity 兜底，
+        // 再退到可见性与 dump 顺序，避免全部 -1 时排序退化成无序。
+        val resumedTaskId = parseResumedTaskId(dump)
         val best = candidates.sortedWith(
             compareByDescending<TaskEntry> { it.displayId == 0 }
                 .thenByDescending { it.lastActiveTime }
+                .thenByDescending { it.taskId == resumedTaskId }
                 .thenByDescending { it.visible == true }
                 .thenBy { it.order }
         ).first()
@@ -76,20 +78,9 @@ object AppTaskSwitcher {
             TAG,
             "existing task for $packageName: id=${best.taskId} root=${best.rootTaskId} " +
                 "display=${best.displayId} lastActive=${best.lastActiveTime} " +
-                "visible=${best.visible} pinned=${best.pinned} " +
+                "visible=${best.visible} resumed=$resumedTaskId " +
                 "candidates=${candidates.map { it.taskId }}"
         )
-
-        // 画中画：先搬回普通任务栈，才能真正展开；搬不动再退回聚焦。
-        if (best.pinned) {
-            val targetRoot = anchorRootTaskId(tasks, best)
-            if (targetRoot != null && targetRoot != best.rootTaskId) {
-                if (moveTask(best.taskId, targetRoot) && confirm(best.taskId)) {
-                    Log.i(TAG, "pinned task ${best.taskId} expanded into rootTask=$targetRoot")
-                    return true
-                }
-            }
-        }
 
         if (runAm("am task focus ${best.taskId}") && confirm(best.taskId)) {
             Log.i(TAG, "task ${best.taskId} focused")
@@ -143,15 +134,6 @@ object AppTaskSwitcher {
         return visible
     }
 
-    /** 找一个当前可见的普通任务所在的 root task，作为画中画展开的目标。 */
-    private suspend fun anchorRootTaskId(tasks: List<TaskEntry>, best: TaskEntry): Int? {
-        val anchor = tasks
-            .filter { it.taskId != best.taskId && it.visible == true && !it.pinned }
-            .minByOrNull { it.order }
-            ?: return null
-        return anchor.rootTaskId ?: rootTaskIdFromStackList(anchor.taskId)
-    }
-
     /** 旧版本（Android 10~12）的 task dump 没有 rootTaskId，从 `am stack list` 反查。 */
     private suspend fun rootTaskIdFromStackList(taskId: Int): Int? {
         val output = ShizukuHelper.execute("am stack list")
@@ -185,12 +167,15 @@ object AppTaskSwitcher {
         var userId: Int? = null
         var lastActiveTime = -1L
         var visible: Boolean? = null
-        var pinned = false
         var order = 0
         var currentDisplay: Int? = null
+        var taskSz: Int? = null
 
         fun flush() {
             if (taskId < 0) return
+            // sz=0 是 TaskOrganizer（分屏等）创建的占位任务，不承载任何 Activity，
+            // 让它参与候选会把后面的 "Resumed activities" 误算成它的页面
+            if (taskSz == 0) return
             val entry = TaskEntry(
                 taskId = taskId,
                 packages = packages.toSet(),
@@ -199,7 +184,6 @@ object AppTaskSwitcher {
                 userId = userId,
                 lastActiveTime = lastActiveTime,
                 visible = visible,
-                pinned = pinned,
                 order = order
             )
             // Android 16 的 dump 里同一 task 可能出现多次（任务区 + mTaskSupervisor 区），
@@ -215,8 +199,7 @@ object AppTaskSwitcher {
                     displayId = prev.displayId ?: entry.displayId,
                     userId = prev.userId ?: entry.userId,
                     lastActiveTime = maxOf(prev.lastActiveTime, entry.lastActiveTime),
-                    visible = prev.visible ?: entry.visible,
-                    pinned = prev.pinned || entry.pinned
+                    visible = prev.visible ?: entry.visible
                 )
             }
         }
@@ -238,18 +221,21 @@ object AppTaskSwitcher {
                 userId = null
                 lastActiveTime = -1L
                 visible = null
-                pinned = false
                 order = result.size
+                taskSz = TASK_SZ.find(line)?.groupValues?.get(1)?.toIntOrNull()
                 USER_ID.find(line)?.let { userId = it.groupValues[1].toIntOrNull() }
                 ROOT_TASK_ID.find(line)?.let { rootTaskId = it.groupValues[1].toIntOrNull() }
                 VISIBLE.find(line)?.let { visible = it.groupValues[1] == "true" }
-                WINDOW_MODE.find(line)?.let { pinned = it.groupValues[1] == "pinned" }
                 return@forEach
             }
             if (taskId < 0) return@forEach
-            ACTIVITY_RECORD.find(line)?.let {
-                packages += it.groupValues[2]
-                if (userId == null) userId = it.groupValues[1].toIntOrNull()
+            // 只认任务自己的 Activity 历史行；`Resumed:` / `mLastPausedActivity:`
+            // 等全局或残留字段会把别的包算到当前任务头上（曾把空任务 #7 误关联到 B 站）
+            if (line.startsWith("* Hist")) {
+                ACTIVITY_RECORD.find(line)?.let {
+                    packages += it.groupValues[2]
+                    if (userId == null) userId = it.groupValues[1].toIntOrNull()
+                }
             }
             ACTIVITY_COMPONENT.find(line)?.let { packages += it.groupValues[1] }
             REAL_ACTIVITY.find(line)?.let { packages += it.groupValues[1] }
@@ -262,13 +248,14 @@ object AppTaskSwitcher {
             if (visible == null) {
                 VISIBLE.find(line)?.let { visible = it.groupValues[1] == "true" }
             }
-            if (!pinned) {
-                WINDOW_MODE.find(line)?.let { pinned = it.groupValues[1] == "pinned" }
-            }
         }
         flush()
         return result
     }
+
+    /** Android 16 的 dump 没有 lastActiveTime，用当前 resumed 的 task 作为"最近使用"兜底。 */
+    private fun parseResumedTaskId(dump: String): Int? =
+        RESUMED_TASK.find(dump)?.groupValues?.get(1)?.toIntOrNull()
 
     private fun isCommandError(output: String): Boolean =
         output.startsWith("ERROR") ||
@@ -293,9 +280,11 @@ object AppTaskSwitcher {
     private val REAL_ACTIVITY = Regex("""\brealActivity=(?:ComponentInfo\{)?([A-Za-z0-9_.]+)/""")
     private val ROOT_TASK_ID = Regex("""\brootTaskId=(\d+)""")
     private val LAST_ACTIVE_TIME = Regex("""\blastActiveTime=(\d+)""")
+    private val TASK_SZ = Regex("""\bsz=(\d+)""")
+    private val RESUMED_TASK =
+        Regex("""\b(?:topResumedActivity|mResumedActivity)=ActivityRecord\{[^}]*?\bt(\d+)\}""")
     private val USER_ID = Regex("""\bU=(\d+)""")
     private val VISIBLE = Regex("""\bvisible=(true|false)""")
-    private val WINDOW_MODE = Regex("""\bmode=([A-Za-z-]+)""")
     private val DISPLAY_HEADER = Regex("""^Display #(\d+)""")
     private val STACK_HEADER = Regex("""^(?:RootTask|Stack|TaskStack)\s+id=(\d+)""")
     private val STACK_CHILD = Regex("""^taskId=(\d+)""")

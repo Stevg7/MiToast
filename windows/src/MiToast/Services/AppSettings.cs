@@ -32,6 +32,9 @@ public class AppSettings
     /// <summary>卡片紧凑度系数：0.75（紧凑）~ 1.25（宽松），1.0 为标准</summary>
     public double CardDensity { get; set; } = 1.0;
 
+    /// <summary>设置页「外观 → 尺寸与间距」折叠区是否展开（仅记录界面状态）</summary>
+    public bool AppearanceExpanded { get; set; } = false;
+
     /// <summary>是否在电脑上保存历史通知</summary>
     public bool HistoryEnabled { get; set; } = true;
 

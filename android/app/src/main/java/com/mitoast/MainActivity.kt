@@ -287,7 +287,6 @@ private fun MainScreen() {
         MiCard {
             PermissionRow(
                 title = "通知使用权限",
-                subtitle = "允许读取并转发通知到电脑",
                 granted = state.listenerGranted
             ) {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -295,7 +294,6 @@ private fun MainScreen() {
             Divider(color = c.divider)
             PermissionRow(
                 title = "无障碍保活服务",
-                subtitle = "最强保活手段：服务被清理后自动重启同步",
                 granted = state.accessibilityEnabled,
                 grantedText = "已开启"
             ) {
@@ -342,7 +340,6 @@ private fun MainScreen() {
             Divider(color = c.divider)
             PermissionRow(
                 title = "后台运行（忽略电池优化）",
-                subtitle = "避免锁屏 Doze 后网络被挂起、通知无法实时同步",
                 granted = state.ignoringBattery
             ) {
                 requestIgnoreBatteryOptimizations(context)
@@ -363,7 +360,6 @@ private fun MainScreen() {
                 Divider(color = c.divider)
                 PermissionRow(
                     title = "显示通知",
-                    subtitle = "用于前台服务保活",
                     granted = state.canPostNotifications
                 ) {
                     postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -414,7 +410,6 @@ private fun MainScreen() {
                         fontWeight = FontWeight.Medium,
                         color = c.text
                     )
-                    Text("开启局域网 WebSocket 与设备发现", fontSize = 14.sp, color = c.textSecondary)
                 }
                 Button(
                     onClick = { restartSyncService() },
@@ -516,7 +511,7 @@ private fun StatusRow(label: String, value: String, ok: Boolean, showDot: Boolea
 @Composable
 private fun PermissionRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     granted: Boolean,
     grantedText: String = "已开启",
     actionText: String? = null,
@@ -533,7 +528,9 @@ private fun PermissionRow(
         Column(modifier = Modifier.weight(1f)) {
             // miuix BasicComponent：headline1 17sp Medium + body2 14sp 副标题
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = c.text)
-            Text(subtitle, fontSize = 14.sp, color = c.textSecondary)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, fontSize = 14.sp, color = c.textSecondary)
+            }
         }
         if (granted) {
             Text(grantedText, fontSize = 14.sp, color = SuccessGreen, fontWeight = FontWeight.Medium)

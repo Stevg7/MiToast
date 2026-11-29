@@ -70,6 +70,7 @@ public partial class SettingsWindow : Window
         RefreshLocalSummaryStatus();
         RefreshMcpLanStatus();
         ApplyTheme(settings.DarkMode);
+        AppearanceExpander.IsExpanded = settings.AppearanceExpanded;
 
         _loading = false;
 
@@ -302,6 +303,20 @@ public partial class SettingsWindow : Window
         settings.DarkMode = DarkModeCheck.IsChecked == true;
         ApplyTheme(settings.DarkMode);
         settings.Save(); // Save 会触发 Changed，MainWindow 即刻重绘卡片
+    }
+
+    private void AppearanceExpander_Expanded(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        AppSettings.Instance.AppearanceExpanded = true;
+        AppSettings.Instance.Save();
+    }
+
+    private void AppearanceExpander_Collapsed(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        AppSettings.Instance.AppearanceExpanded = false;
+        AppSettings.Instance.Save();
     }
 
     /// <summary>音乐通知常驻开关：立即应用并持久化。</summary>

@@ -11,6 +11,72 @@
         FontFamily="{StaticResource UiFontFamily}"
         Background="{DynamicResource PageBgBrush}">
 
+    <Window.Resources>
+        <!-- 「外观」区块的折叠头：整行可点，右侧箭头随展开状态翻转，视觉沿用卡片内标题 -->
+        <Style x:Key="SectionExpander" TargetType="Expander">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton x:Name="HeaderSite"
+                                          Content="{TemplateBinding Header}"
+                                          IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Focusable="False"
+                                          Cursor="Hand">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="Transparent" Padding="0,2,0,6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ContentPresenter Grid.Column="0"
+                                                                  Content="{TemplateBinding Content}"
+                                                                  VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="Chevron"
+                                                           Grid.Column="1"
+                                                           Text="&#xE70D;"
+                                                           FontFamily="Segoe MDL2 Assets, Segoe Fluent Icons"
+                                                           FontSize="12"
+                                                           Margin="8,0,0,0"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           VerticalAlignment="Center"
+                                                           RenderTransformOrigin="0.5,0.5">
+                                                    <TextBlock.RenderTransform>
+                                                        <RotateTransform Angle="0"/>
+                                                    </TextBlock.RenderTransform>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Chevron" Property="RenderTransform">
+                                                    <Setter.Value>
+                                                        <RotateTransform Angle="180"/>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="ExpandSite"
+                                              ContentSource="Content"
+                                              Visibility="Collapsed"
+                                              Margin="0,10,0,0"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <!-- 标题栏并入内容：WindowStyle=None 去掉系统标题栏（含蓝色边框），WindowChrome 补回拖动、
          贴边、DWM 阴影与圆角等原生行为。CaptionHeight 与下方标题行同高；窗口 CanMinimize 不可
          缩放，ResizeBorderThickness 置 0；关闭系统 caption 按钮后由自绘按钮替代（见 App.xaml）。 -->
@@ -84,10 +150,6 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="开机自启" Style="{StaticResource ItemLabel}"/>
-                                <TextBlock Text="登录 Windows 后自动启动并常驻托盘（写入当前用户的启动项，可在任务管理器「启动应用」里管理）"
-                                           Style="{StaticResource ItemHint}"
-                                           TextWrapping="Wrap"
-                                           Margin="0,2,10,0"/>
                             </StackPanel>
                             <CheckBox x:Name="AutoStartCheck"
                                       Grid.Column="1"
@@ -128,10 +190,6 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Margin="0,0,10,0">
                                 <TextBlock Text="连接通道" Style="{StaticResource ItemLabel}"/>
-                                <TextBlock Text="局域网搜不到手机（如校园网 AP 隔离）时切换为蓝牙直连；需先在系统蓝牙设置里与手机完成配对"
-                                           Style="{StaticResource ItemHint}"
-                                           TextWrapping="Wrap"
-                                           Margin="0,2,0,0"/>
                             </StackPanel>
                             <ComboBox x:Name="ChannelCombo"
                                       Grid.Column="1"
@@ -167,12 +225,7 @@
                                      PreviewTextInput="PhonePortBox_PreviewTextInput"/>
                             </StackPanel>
                         </Grid>
-                        <TextBlock Text="留空则自动搜索。手机端 MiToast 首页显示的手机地址填在这里；校园网屏蔽设备发现广播时，这是最可靠的连接方式。"
-                                   Style="{StaticResource ItemHint}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,8,0,18"/>
-
-                    <Grid Margin="0,0,0,14">
+                    <Grid Margin="0,18,0,14">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <!-- 112：容纳“手机首页显示”六个字（17px 字号下 102px），92 会顶出窗口被裁 -->
@@ -196,11 +249,6 @@
                                            HorizontalAlignment="Center"/>
                             </StackPanel>
                         </Grid>
-                        <TextBlock Text="手机端首页「运行状态」卡片里的配对码。手机只接受配对码正确的电脑连接，填错将无法同步。"
-                                   Style="{StaticResource ItemHint}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,0,0,18"/>
-
                         <Grid Margin="0,0,0,14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -208,10 +256,6 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="扫描本网段" Style="{StaticResource ItemLabel}"/>
-                                <TextBlock Text="广播搜不到时逐个探测本机网段（较慢，且部分校园网禁止扫描行为，请确认后再开启）"
-                                           Style="{StaticResource ItemHint}"
-                                           TextWrapping="Wrap"
-                                           Margin="0,2,10,0"/>
                             </StackPanel>
                         <CheckBox x:Name="SweepCheck"
                                   Grid.Column="1"
@@ -258,7 +302,6 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="深色模式" Style="{StaticResource ItemLabel}"/>
-                                <TextBlock Text="将通知卡片与窗口切换为深色背景，立即生效" Style="{StaticResource ItemHint}"/>
                             </StackPanel>
                             <CheckBox x:Name="DarkModeCheck"
                                       Grid.Column="1"
@@ -267,60 +310,68 @@
                                       Unchecked="DarkModeCheck_Toggled"/>
                         </Grid>
 
-                        <TextBlock x:Name="WidthLabel"
-                                   Text="卡片宽度：480 px"
-                                   Style="{StaticResource ItemLabel}"
-                                   Margin="0,0,0,8"/>
-                        <Slider x:Name="WidthSlider"
-                                Style="{StaticResource ModernSlider}"
-                                Minimum="320"
-                                Maximum="640"
-                                Value="480"
-                                TickFrequency="10"
-                                IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                ValueChanged="WidthSlider_ValueChanged"/>
+                        <Expander x:Name="AppearanceExpander"
+                                  Style="{StaticResource SectionExpander}"
+                                  IsExpanded="False"
+                                  Expanded="AppearanceExpander_Expanded"
+                                  Collapsed="AppearanceExpander_Collapsed">
+                            <Expander.Header>
+                                <TextBlock Text="尺寸与间距" Style="{StaticResource ItemLabel}"/>
+                            </Expander.Header>
+                            <StackPanel>
+                                <TextBlock x:Name="WidthLabel"
+                                           Text="卡片宽度：480 px"
+                                           Style="{StaticResource ItemLabel}"
+                                           Margin="0,0,0,8"/>
+                                <Slider x:Name="WidthSlider"
+                                        Style="{StaticResource ModernSlider}"
+                                        Minimum="320"
+                                        Maximum="640"
+                                        Value="480"
+                                        TickFrequency="10"
+                                        IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        ValueChanged="WidthSlider_ValueChanged"/>
 
-                        <TextBlock x:Name="MarginLabel"
-                                   Text="屏幕边距：40 px"
-                                   Style="{StaticResource ItemLabel}"
-                                   Margin="0,18,0,8"/>
-                        <Slider x:Name="MarginSlider"
-                                Style="{StaticResource ModernSlider}"
-                                Minimum="8"
-                                Maximum="120"
-                                Value="40"
-                                TickFrequency="2"
-                                IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                ValueChanged="MarginSlider_ValueChanged"/>
+                                <TextBlock x:Name="MarginLabel"
+                                           Text="屏幕边距：40 px"
+                                           Style="{StaticResource ItemLabel}"
+                                           Margin="0,18,0,8"/>
+                                <Slider x:Name="MarginSlider"
+                                        Style="{StaticResource ModernSlider}"
+                                        Minimum="8"
+                                        Maximum="120"
+                                        Value="40"
+                                        TickFrequency="2"
+                                        IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        ValueChanged="MarginSlider_ValueChanged"/>
 
-                        <TextBlock x:Name="GapLabel"
-                                   Text="卡片间距：3 px"
-                                   Style="{StaticResource ItemLabel}"
-                                   Margin="0,18,0,8"/>
-                        <Slider x:Name="GapSlider"
-                                Style="{StaticResource ModernSlider}"
-                                Minimum="0"
-                                Maximum="24"
-                                Value="3"
-                                TickFrequency="1"
-                                IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                ValueChanged="GapSlider_ValueChanged"/>
+                                <TextBlock x:Name="GapLabel"
+                                           Text="卡片间距：3 px"
+                                           Style="{StaticResource ItemLabel}"
+                                           Margin="0,18,0,8"/>
+                                <Slider x:Name="GapSlider"
+                                        Style="{StaticResource ModernSlider}"
+                                        Minimum="0"
+                                        Maximum="24"
+                                        Value="3"
+                                        TickFrequency="1"
+                                        IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        ValueChanged="GapSlider_ValueChanged"/>
 
-                        <TextBlock x:Name="DensityLabel"
-                                   Text="卡片紧凑度：标准"
-                                   Style="{StaticResource ItemLabel}"
-                                   Margin="0,18,0,8"/>
-                        <Slider x:Name="DensitySlider"
-                                Style="{StaticResource ModernSlider}"
-                                Minimum="75"
-                                Maximum="125"
-                                Value="100"
-                                TickFrequency="5"
-                                IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                ValueChanged="DensitySlider_ValueChanged"/>
-                        <TextBlock Text="紧凑卡片更矮更省空间，宽松卡片更透气"
-                                   Style="{StaticResource ItemHint}"
-                                   Margin="0,6,0,0"/>
+                                <TextBlock x:Name="DensityLabel"
+                                           Text="卡片紧凑度：标准"
+                                           Style="{StaticResource ItemLabel}"
+                                           Margin="0,18,0,8"/>
+                                <Slider x:Name="DensitySlider"
+                                        Style="{StaticResource ModernSlider}"
+                                        Minimum="75"
+                                        Maximum="125"
+                                        Value="100"
+                                        TickFrequency="5"
+                                        IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        ValueChanged="DensitySlider_ValueChanged"/>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Border>
 
@@ -335,7 +386,6 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="常驻通知" Style="{StaticResource ItemLabel}"/>
-                                <TextBlock Text="音乐等媒体卡片置顶且不自动消失；关闭后约 9 秒消失" Style="{StaticResource ItemHint}"/>
                             </StackPanel>
                             <CheckBox x:Name="MusicPersistentCheck"
                                       Grid.Column="1"
@@ -351,7 +401,6 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="外卖通知常驻" Style="{StaticResource ItemLabel}"/>
-                                <TextBlock Text="外卖配送卡片置顶堆叠且不自动消失，需手动关闭；常驻期间不跟随手机端清除" Style="{StaticResource ItemHint}"/>
                             </StackPanel>
                             <CheckBox x:Name="DeliveryPersistentCheck"
                                       Grid.Column="1"
@@ -373,7 +422,6 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="勿扰模式" Style="{StaticResource ItemLabel}"/>
-                            <TextBlock Text="开启后通知仍会保存到历史但不弹出，与托盘菜单实时同步" Style="{StaticResource ItemHint}"/>
                         </StackPanel>
                         <CheckBox x:Name="DndCheck"
                                   Grid.Column="1"
@@ -388,7 +436,6 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="同步手机端勿扰" Style="{StaticResource ItemLabel}"/>
-                            <TextBlock Text="手机端开启勿扰后，电脑端自动同步静默（不弹卡片）" Style="{StaticResource ItemHint}"/>
                         </StackPanel>
                         <CheckBox x:Name="DndSyncCheck"
                                   Grid.Column="1"
@@ -403,7 +450,6 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="全屏时免打扰" Style="{StaticResource ItemLabel}"/>
-                            <TextBlock Text="浏览器、视频或游戏全屏时通知暂缓弹出，退出全屏后按序补弹" Style="{StaticResource ItemHint}"/>
                         </StackPanel>
                         <CheckBox x:Name="FullscreenDndCheck"
                                   Grid.Column="1"

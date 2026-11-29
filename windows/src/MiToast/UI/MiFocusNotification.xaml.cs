@@ -840,21 +840,23 @@ public partial class MiFocusNotification : UserControl
 
         grid.Children.Add(new Border
         {
-            Height = 8,
-            CornerRadius = new CornerRadius(4),
+            Height = 6,
+            CornerRadius = new CornerRadius(3),
             VerticalAlignment = VerticalAlignment.Center,
-            Background = TrackDotBrush
+            Background = TrackDotBrush,
+            Margin = new Thickness(6, 0, 6, 0)
         });
 
         // 填充条：左对齐定宽条，动画只改 Width（不用 ScaleX，圆角不被横向压扁）
         _deliveryFill = new Border
         {
             Background = AccentDotBrush,
-            CornerRadius = new CornerRadius(4),
-            Height = 8,
+            CornerRadius = new CornerRadius(3),
+            Height = 6,
             Width = 0,
             HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0)
         };
         grid.Children.Add(_deliveryFill);
 
@@ -863,20 +865,20 @@ public partial class MiFocusNotification : UserControl
         var rider = new TextBlock
         {
             Text = "🛵",
-            FontSize = 18,
+            FontSize = 16,
             FontFamily = new FontFamily("Segoe UI Emoji"),
             Foreground = Brushes.White, // 单色字形渲染时的可见色（彩色字体生效时忽略）
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 0, 0, 4),
+            Margin = new Thickness(0, 0, 0, 3),
             RenderTransform = _deliveryRiderTransform
         };
         grid.Children.Add(rider);
 
         var store = new TextBlock
         {
-            Text = "🏪",
-            FontSize = 13,
+            Text = "●",
+            FontSize = 10,
             FontFamily = new FontFamily("Segoe UI Emoji"),
             Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0x86, 0x86)),
             VerticalAlignment = VerticalAlignment.Center,
@@ -887,8 +889,8 @@ public partial class MiFocusNotification : UserControl
 
         var flag = new TextBlock
         {
-            Text = "🏁",
-            FontSize = 13,
+            Text = "●",
+            FontSize = 10,
             FontFamily = new FontFamily("Segoe UI Emoji"),
             Foreground = new SolidColorBrush(Color.FromRgb(0x86, 0x86, 0x86)),
             VerticalAlignment = VerticalAlignment.Center,
@@ -901,13 +903,16 @@ public partial class MiFocusNotification : UserControl
 
         // 重建后从当前进度瞬时落位，不播动画
         double f = _deliveryFraction >= 0 ? _deliveryFraction : 0;
-        _deliveryFill.Width = f * barWidth;
+        _deliveryFill.Width = f * DeliveryRouteTrackWidth;
         _deliveryRiderTransform.X = RiderX(f);
         _deliveryFraction = f;
     }
 
+    /// <summary>路线条可用长度：轨道左右各内缩 6px（与 Border 的 Margin 一致）。</summary>
+    private double DeliveryRouteTrackWidth => Math.Max(1, _deliveryBarWidth - 12);
+
     /// <summary>骑手位移目标：填充前端附近（与旧版右对齐 + 负边距的落位一致）。</summary>
-    private double RiderX(double fraction) => fraction * _deliveryBarWidth - 13;
+    private double RiderX(double fraction) => 6 + fraction * DeliveryRouteTrackWidth - 13;
 
     /// <summary>把路线条平滑推进到目标比例：填充宽度与骑手位移各自播 500ms 缓出动画，
     /// 重叠调用时新动画从当前值接管（BeginAnimation 默认 Replace），视觉连续不跳变。</summary>
@@ -920,7 +925,7 @@ public partial class MiFocusNotification : UserControl
         bool firstShow = _deliveryFraction < 0;
         _deliveryFraction = fraction;
 
-        double targetWidth = fraction * _deliveryBarWidth;
+        double targetWidth = fraction * DeliveryRouteTrackWidth;
         double targetX = RiderX(fraction);
 
         if (firstShow)
