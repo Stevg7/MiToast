@@ -145,38 +145,89 @@ public partial class SettingsWindow : Window
     private void ApplyTheme(bool dark)
         => ThemeTransition.Apply((FrameworkElement)Content, dark, () => ApplyThemeColors(dark));
 
-    /// <summary>替换色板实例（DynamicResource 实时刷新所有元素）。取值对齐 miuix 令牌。</summary>
+    /// <summary>替换色板实例（DynamicResource 实时刷新所有元素）。取值对齐 Microsoft WinUI 3 (Fluent 2) 令牌。</summary>
     private void ApplyThemeColors(bool dark)
     {
-        // HyperOS 窗口外观：圆角 + 纯色页面底（浅 #F7F7F7 / 深纯黑），卡片浮在上面
         FluentWindow.ApplyChrome(this, dark);
-        Resources["PageBgBrush"] = FluentWindow.CreatePageBrush(dark);
-        SetBrush("CardBgBrush", dark ? Color.FromRgb(0x24, 0x24, 0x24) : Colors.White);
-        SetBrush("TextPrimaryBrush", dark ? Color.FromRgb(0xF2, 0xF2, 0xF2) : Colors.Black);
-        SetBrush("TextSecondaryBrush", dark ? Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x99, 0x00, 0x00, 0x00));
-        SetBrush("BorderBrush", dark ? Color.FromRgb(0x39, 0x39, 0x39) : Color.FromRgb(0xE0, 0xE0, 0xE0));
-        SetBrush("TrackBrush", dark ? Color.FromRgb(0x50, 0x50, 0x50) : Color.FromRgb(0xE6, 0xE6, 0xE6));
-        SetBrush("HoverBrush", dark ? Color.FromRgb(0x4A, 0x4A, 0x4A) : Color.FromRgb(0xE8, 0xE8, 0xE8));
-        SetBrush("ComboBgBrush", dark ? Color.FromRgb(0x24, 0x24, 0x24) : Colors.White);
-        // 输入框/次按钮底色：miuix secondaryContainer（深色下比卡片 #242424 亮一档，靠明度差分区）
-        SetBrush("FieldBgBrush", dark ? Color.FromRgb(0x43, 0x43, 0x43) : Color.FromRgb(0xF0, 0xF0, 0xF0));
-        SetBrush("SecondaryFgBrush", dark ? Color.FromRgb(0xD9, 0xD9, 0xD9) : Color.FromRgb(0x30, 0x30, 0x30));
-        SetBrush("SectionTitleBrush", dark ? Color.FromRgb(0x78, 0x7E, 0x96) : Color.FromRgb(0x8C, 0x93, 0xB0));
-        // HyperOS 主色：暗色下是另一个蓝（#277AF7），别与浅色 #3482FF 混用
-        SetBrush("PrimaryBrush", dark ? Color.FromRgb(0x27, 0x7A, 0xF7) : Color.FromRgb(0x34, 0x82, 0xFF));
-        SetBrush("PrimaryHoverBrush", dark ? Color.FromRgb(0x4B, 0x8C, 0xF8) : Color.FromRgb(0x2B, 0x74, 0xE8));
-        SetBrush("PrimaryPressedBrush", dark ? Color.FromRgb(0x1E, 0x6B, 0xE0) : Color.FromRgb(0x24, 0x67, 0xD6));
-        SetBrush("PrimarySoftBrush", dark ? Color.FromArgb(0x29, 0x27, 0x7A, 0xF7) : Color.FromArgb(0x1F, 0x34, 0x82, 0xFF));
-        SetBrush("SliderTrackBrush", dark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0F, 0x00, 0x00, 0x00));
-        SetBrush("DangerBrush", dark ? Color.FromRgb(0xF1, 0x25, 0x22) : Color.FromRgb(0xE9, 0x46, 0x34));
-        // 自绘标题栏按钮的悬停/按下覆盖色与滚动条滑块色：半透明叠在页面背景上，深浅色各一套
-        SetBrush("CaptionHoverBrush", dark ? Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00));
-        SetBrush("CaptionPressedBrush", dark ? Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x26, 0x00, 0x00, 0x00));
+
+        // 页面与卡片层级（SolidBackgroundFillColorBase / CardBackgroundFillColorDefault）
+        SetBrush("PageBgBrush", dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF3, 0xF3, 0xF3));
+        SetBrush("CardBgBrush", dark ? Color.FromRgb(0x2B, 0x2B, 0x2B) : Colors.White);
+        SetBrush("CardSecondaryBgBrush", dark ? Color.FromRgb(0x26, 0x26, 0x26) : Color.FromRgb(0xF6, 0xF6, 0xF6));
+        SetBrush("CardHoverBgBrush", dark ? Color.FromRgb(0x32, 0x32, 0x32) : Color.FromRgb(0xF5, 0xF5, 0xF5));
+        SetBrush("CardPressedBgBrush", dark ? Color.FromRgb(0x29, 0x29, 0x29) : Color.FromRgb(0xEE, 0xEE, 0xEE));
+        SetBrush("CardStrokeBrush", dark ? Color.FromArgb(0x19, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xE5, 0xE5, 0xE5));
+        SetBrush("DividerBrush", dark ? Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Color.FromRgb(0xE8, 0xE8, 0xE8));
+
+        // 文本层级（TextFillColorPrimary / Secondary / Tertiary）
+        SetBrush("TextPrimaryBrush", dark ? Colors.White : Color.FromArgb(0xE4, 0x00, 0x00, 0x00));
+        SetBrush("TextSecondaryBrush", dark ? Color.FromArgb(0xC5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x9E, 0x00, 0x00, 0x00));
+        SetBrush("TextTertiaryBrush", dark ? Color.FromArgb(0x8B, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x72, 0x00, 0x00, 0x00));
+
+        // WinUI 3 系统强调色（浅色 #005FB8 配白字，深色 #60CDFF 配黑字）与语义成功色
+        SetBrush("AccentBrush", dark ? Color.FromRgb(0x60, 0xCD, 0xFF) : Color.FromRgb(0x00, 0x5F, 0xB8));
+        SetBrush("AccentHoverBrush", dark ? Color.FromRgb(0x59, 0xBE, 0xEB) : Color.FromRgb(0x19, 0x6E, 0xC0));
+        SetBrush("AccentPressedBrush", dark ? Color.FromRgb(0x52, 0xAF, 0xD9) : Color.FromRgb(0x31, 0x7C, 0xC7));
+        SetBrush("TextOnAccentBrush", dark ? Colors.Black : Colors.White);
+        SetBrush("SuccessBrush", dark ? Color.FromRgb(0x6C, 0xCB, 0x5F) : Color.FromRgb(0x0F, 0x7B, 0x0F));
+
+        // 标准控件底色（ControlFillColorDefault / Secondary / Tertiary / InputActive）
+        SetBrush("ControlFillBrush", dark ? Color.FromRgb(0x32, 0x32, 0x32) : Colors.White);
+        SetBrush("ControlFillHoverBrush", dark ? Color.FromRgb(0x38, 0x38, 0x38) : Color.FromRgb(0xF9, 0xF9, 0xF9));
+        SetBrush("ControlFillPressedBrush", dark ? Color.FromRgb(0x2B, 0x2B, 0x2B) : Color.FromRgb(0xF2, 0xF2, 0xF2));
+        SetBrush("ControlFillInputActiveBrush", dark ? Color.FromRgb(0x1E, 0x1E, 0x1E) : Colors.White);
+        SetBrush("ControlBottomBorderBrush", dark ? Color.FromArgb(0x8B, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x72, 0x00, 0x00, 0x00));
+        Resources["ControlBorderBrush"] = CreateElevationBorder(dark);
+
+        // ToggleSwitch 关态（透明微填充 + 强描边）
+        SetBrush("ToggleOffTrackBrush", dark ? Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x05, 0x00, 0x00, 0x00));
+        SetBrush("ToggleOffTrackHoverBrush", dark ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0F, 0x00, 0x00, 0x00));
+        SetBrush("ToggleOffTrackPressedBrush", dark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        SetBrush("ToggleOffBorderBrush", dark ? Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x8A, 0x00, 0x00, 0x00));
+        SetBrush("ToggleOffThumbBrush", dark ? Color.FromRgb(0xCE, 0xCE, 0xCE) : Color.FromRgb(0x5D, 0x5D, 0x5D));
+
+        // Slider 轨道与圆钮
+        SetBrush("SliderInactiveBrush", dark ? Color.FromRgb(0x7A, 0x7A, 0x7A) : Color.FromRgb(0x8A, 0x8A, 0x8A));
+        SetBrush("SliderThumbBgBrush", dark ? Color.FromRgb(0x45, 0x45, 0x45) : Colors.White);
+        SetBrush("SliderThumbBorderBrush", dark ? Color.FromRgb(0x5A, 0x5A, 0x5A) : Color.FromRgb(0xCC, 0xCC, 0xCC));
+
+        // 浮出弹层与列表项悬浮底色（Flyout / ComboBoxItem / InfoBar）
+        SetBrush("FlyoutBgBrush", dark ? Color.FromRgb(0x2C, 0x2C, 0x2C) : Color.FromRgb(0xFC, 0xFC, 0xFC));
+        SetBrush("FlyoutBorderBrush", dark ? Color.FromRgb(0x42, 0x42, 0x42) : Color.FromRgb(0xE0, 0xE0, 0xE0));
+        SetBrush("SubtleHoverBrush", dark ? Color.FromArgb(0x0F, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x09, 0x00, 0x00, 0x00));
+        SetBrush("SubtlePressedBrush", dark ? Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x06, 0x00, 0x00, 0x00));
+        SetBrush("SubtleSelectedBrush", dark ? Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0B, 0x00, 0x00, 0x00));
+        SetBrush("InfoBarBgBrush", dark ? Color.FromRgb(0x25, 0x25, 0x25) : Color.FromRgb(0xF4, 0xF4, 0xF4));
+
+        // 标题栏按钮与细滚动条（供 App.xaml 共享模板使用）
+        SetBrush("CaptionHoverBrush", dark ? Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+        SetBrush("CaptionPressedBrush", dark ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
         SetBrush("ScrollBarThumbBrush", dark ? Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x26, 0x00, 0x00, 0x00));
         SetBrush("ScrollBarThumbHoverBrush", dark ? Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4D, 0x00, 0x00, 0x00));
         SetBrush("ScrollBarThumbActiveBrush", dark ? Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x66, 0x00, 0x00, 0x00));
+
         // 主题换了要重新取一次状态文字的画刷
         UpdateConnectionStatus();
+    }
+
+    /// <summary>WinUI 3 控件立面描边（ControlElevationBorderBrush）：浅色底边微深、深色顶边微亮。</summary>
+    private static LinearGradientBrush CreateElevationBorder(bool dark)
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        if (dark)
+        {
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF), 0.0));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF), 0.12));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF), 1.0));
+        }
+        else
+        {
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x0F, 0x00, 0x00, 0x00), 0.0));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x0F, 0x00, 0x00, 0x00), 0.88));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x29, 0x00, 0x00, 0x00), 1.0));
+        }
+        brush.Freeze();
+        return brush;
     }
 
     private void SetBrush(string key, Color color)
@@ -565,7 +616,7 @@ public partial class SettingsWindow : Window
         bool connected = manager.State == ConnectionState.Connected;
         ConnectionStatusText.Text = connected ? $"● {manager.StatusText}" : $"○ {manager.StatusText}";
         ConnectionStatusText.Foreground = connected
-            ? new SolidColorBrush(Color.FromRgb(0x34, 0xC7, 0x59))
+            ? Resources["SuccessBrush"] as Brush
             : Resources["TextSecondaryBrush"] as Brush;
     }
 

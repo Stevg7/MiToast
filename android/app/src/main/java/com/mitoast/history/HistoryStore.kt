@@ -55,9 +55,23 @@ object HistoryStore {
         } catch (_: Exception) {
             emptyList()
         }
+        var needsSave = false
         synchronized(lock) {
-            items = list.take(MAX_ITEMS).toMutableList()
+            // A notification can arrive while the file is being read. Keep those
+            // in-memory entries and merge them into the loaded history instead
+            // of replacing them. Iterate oldest to newest so add-at-front keeps
+            // the same newest-first ordering as record().
+            val pending = items
+            val merged = list.take(MAX_ITEMS).toMutableList()
+            pending?.asReversed()?.forEach { message ->
+                removeDuplicate(merged, message)
+                merged.add(0, message.copy(iconBase64 = ""))
+            }
+            if (merged.size > MAX_ITEMS) merged.subList(MAX_ITEMS, merged.size).clear()
+            items = merged
+            needsSave = dirty
         }
+        if (needsSave) scheduleSave()
     }
 
     /**
